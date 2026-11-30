@@ -271,13 +271,16 @@ impl MasqueIpEngine {
         let registry_out = registry.clone();
         crate::network_tasks::spawn_in(&mut tasks, async move {
             // The stack's device already drops packets larger than the MTU.
-            while let Some(packet) = output.recv().await {
-                let raw_pkt: &[u8] = &packet;
-                let Some(meta) = inspect_ip_packet(raw_pkt) else {
-                    continue;
-                };
-                if let Some((_, target_tx)) = registry_out.lookup(meta.dst) {
-                    let _ = target_tx.try_send(Bytes::copy_from_slice(raw_pkt));
+            let mut batch = Vec::with_capacity(64);
+            while output.recv_batch(&mut batch, 64).await > 0 {
+                for packet in batch.drain(..) {
+                    let raw_pkt: &[u8] = &packet;
+                    let Some(meta) = inspect_ip_packet(raw_pkt) else {
+                        continue;
+                    };
+                    if let Some((_, target_tx)) = registry_out.lookup(meta.dst) {
+                        let _ = target_tx.try_send(Bytes::copy_from_slice(raw_pkt));
+                    }
                 }
             }
         });
