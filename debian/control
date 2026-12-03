@@ -4,7 +4,7 @@ Priority: optional
 Maintainer: debiansid <9624961+debiansid@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13), rustc, cargo
 Standards-Version: 4.6.2
-Homepage: https://github.com/homerouter/shoes
+Homepage: https://github.com/atpd-project/shoes
 
 Package: shoes
 Architecture: any

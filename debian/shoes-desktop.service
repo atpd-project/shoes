@@ -1,6 +1,6 @@
 [Unit]
 Description=shoes managed desktop proxy
-Documentation=https://github.com/homerouter/shoes
+Documentation=https://github.com/atpd-project/shoes
 After=network-online.target systemd-resolved.service
 Wants=network-online.target
 StartLimitIntervalSec=0

@@ -1,6 +1,6 @@
 [Unit]
 Description=shoes multi-protocol proxy server
-Documentation=https://github.com/homerouter/shoes
+Documentation=https://github.com/atpd-project/shoes
 After=network.target nss-lookup.target
 
 [Service]
