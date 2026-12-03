@@ -1,18 +1,18 @@
 ---
 name: shoes-release
-description: Release and version-bump procedure for homerouter/shoes. Use whenever bumping package versions, updating CHANGELOG.md or debian/changelog for a release, tagging v*, or publishing release assets.
+description: Release and version-bump procedure for atpd-project/shoes. Use whenever bumping package versions, updating CHANGELOG.md or debian/changelog for a release, tagging v*, or publishing release assets.
 ---
 
-# Release & Version Bump Skill (`homerouter/shoes`)
+# Release & Version Bump Skill (`atpd-project/shoes`)
 
 ## Mandatory Invariants
 
 1. **Keep ONLY ONE `Bump version` commit on `dev`**:
    - `git log --grep="^Bump version$" --oneline` on `dev` MUST contain at most **1** commit.
    - **Never** stack multiple `Bump version` commits across releases.
-2. **Release from WSL only**:
-   - Execute all release commits, history rewrites, annotated tag creations (`v<X.Y.Z>`), and pushes from **WSL (`lenovo`, `/home/ezhang/work/shoes`)** with GPG signing and `gh` auth (`debiansid`).
-   - **Never** create, bump, tag, or push `homerouter/shoes` releases from `nrt` or other remote VPS nodes.
+2. **Release hosts**:
+   - Execute release commits, history rewrites, annotated tag creations (`v<X.Y.Z>`), and pushes from WSL (`lenovo`, `/home/ezhang/work/shoes`, GPG-signed) or `nrt` (`/home/claude/work/shoes`, no GPG key, so unsigned), with `gh` auth (`debiansid`).
+   - **Never** create, bump, tag, or push `atpd-project/shoes` releases from other remote VPS nodes.
 
 ## Procedure
 
@@ -29,7 +29,7 @@ description: Release and version-bump procedure for homerouter/shoes. Use whenev
    - `Cargo.lock` (`[[package]]` `name = "shoes"` `version = "<X.Y.Z>"`)
    - `CHANGELOG.md` (`## v<X.Y.Z>` under `## Unreleased`, retaining previous release notes)
    - `debian/changelog` (prepend `shoes (<X.Y.Z>) unstable; urgency=medium` above earlier stanzas)
-4. Tag and push from WSL:
+4. Tag and push from a release host:
    ```bash
    git tag -a "v<X.Y.Z>" -m "Release v<X.Y.Z>"
    git push origin dev "refs/tags/v<X.Y.Z>" # use --force-with-lease on dev / --force on tag only when rewriting/re-tagging
