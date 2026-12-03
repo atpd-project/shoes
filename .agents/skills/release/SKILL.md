@@ -11,7 +11,7 @@ description: Release and version-bump procedure for atpd-project/shoes. Use when
    - `git log --grep="^Bump version$" --oneline` on `dev` MUST contain at most **1** commit.
    - **Never** stack multiple `Bump version` commits across releases.
 2. **Release hosts**:
-   - Execute release commits, history rewrites, annotated tag creations (`v<X.Y.Z>`), and pushes from WSL (`lenovo`, `/home/ezhang/work/shoes`, GPG-signed) or `nrt` (`/home/claude/work/shoes`, no GPG key, so unsigned), with `gh` auth (`debiansid`).
+   - Execute release commits, history rewrites, annotated tag creations (`v<X.Y.Z>`), and pushes from WSL (`lenovo`, `/home/ezhang/work/shoes`) or `nrt` (`/home/claude/work/shoes`) with `gh` auth (`debiansid`); GPG signing is not required.
    - **Never** create, bump, tag, or push `atpd-project/shoes` releases from other remote VPS nodes.
 
 ## Procedure

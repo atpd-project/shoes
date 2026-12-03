@@ -10,6 +10,6 @@ Every AI assistant operating in this repository **MUST** follow these mandatory 
 2. **Exact 4-file `Bump version` scope**:
    - Use commit message `Bump version` and modify ONLY `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`, and `debian/changelog`.
 3. **Release hosts**:
-   - Execute version bumps, git history rewrites, annotated tag creation (`v<X.Y.Z>`), pushes, and GitHub Release checks from WSL (`lenovo`, `/home/ezhang/work/shoes`) or `nrt` (`/home/claude/work/shoes`), never from other remote VPS nodes. `nrt` has no GPG signing key, so commits and tags made there are unsigned.
+   - Execute version bumps, git history rewrites, annotated tag creation (`v<X.Y.Z>`), pushes, and GitHub Release checks from WSL (`lenovo`, `/home/ezhang/work/shoes`) or `nrt` (`/home/claude/work/shoes`), never from other remote VPS nodes. GPG signing is not required.
 4. **Verify**:
    - Confirm `Bump version` commit count on `dev` equals `1`, all 4 version files match `<X.Y.Z>`, and `.github/workflows/release.yml` publishes `amd64`, `arm64`, and `SHA256SUMS`.
