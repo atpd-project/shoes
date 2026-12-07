@@ -52,3 +52,126 @@ pub const UOT_V1_MAGIC_ADDRESS: &str = "sp.udp-over-tcp.arpa";
 
 /// Magic address used to signal UoT V2 mode (optional connect mode)
 pub const UOT_V2_MAGIC_ADDRESS: &str = "sp.v2.udp-over-tcp.arpa";
+
+/// Returns whether `host` is a UoT V1 or V2 magic destination.
+pub fn is_uot_magic_host(host: &str) -> bool {
+    host == UOT_V1_MAGIC_ADDRESS || host == UOT_V2_MAGIC_ADDRESS
+}
+
+/// Wraps an established stream targeting a UoT magic destination into a
+/// `MultiDirectionalUdp` (V1 or V2 non-connect) or `BidirectionalUdp` (V2 connect) result.
+pub async fn setup_uot_server_stream<S: crate::async_stream::AsyncStream + 'static>(
+    host: &str,
+    mut stream: S,
+    mut stream_reader: crate::stream_reader::StreamReader,
+    udp_enabled: bool,
+    need_initial_flush: bool,
+    proxy_selector: std::sync::Arc<crate::client_proxy_selector::ClientProxySelector>,
+) -> std::io::Result<crate::tcp::tcp_handler::TcpServerSetupResult> {
+    if !udp_enabled {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "UDP-over-TCP is disabled",
+        ));
+    }
+    if host == UOT_V1_MAGIC_ADDRESS {
+        let mut uot_stream = UotV1ServerStream::new_uot(stream);
+        let unparsed_data = stream_reader.unparsed_data();
+        if !unparsed_data.is_empty() {
+            uot_stream.feed_initial_data(unparsed_data);
+        }
+        return Ok(
+            crate::tcp::tcp_handler::TcpServerSetupResult::MultiDirectionalUdp {
+                stream: Box::new(uot_stream),
+                need_initial_flush,
+                proxy_selector,
+            },
+        );
+    }
+    if host == UOT_V2_MAGIC_ADDRESS {
+        let is_connect = stream_reader.read_u8(&mut stream).await?;
+        let destination =
+            crate::socks_handler::read_location(&mut stream, &mut stream_reader).await?;
+        let unparsed_data = stream_reader.unparsed_data();
+        if is_connect == 1 {
+            let mut uot_v2_stream = UotV2Stream::new(stream);
+            if !unparsed_data.is_empty() {
+                uot_v2_stream.feed_initial_read_data(unparsed_data)?;
+            }
+            return Ok(
+                crate::tcp::tcp_handler::TcpServerSetupResult::BidirectionalUdp {
+                    remote_location: destination,
+                    stream: Box::new(uot_v2_stream),
+                    need_initial_flush,
+                    proxy_selector,
+                },
+            );
+        }
+        let mut uot_stream = UotV1ServerStream::new_uot(stream);
+        if !unparsed_data.is_empty() {
+            uot_stream.feed_initial_data(unparsed_data);
+        }
+        return Ok(
+            crate::tcp::tcp_handler::TcpServerSetupResult::MultiDirectionalUdp {
+                stream: Box::new(uot_stream),
+                need_initial_flush,
+                proxy_selector,
+            },
+        );
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        format!("not a UoT magic address: {host}"),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::io::AsyncWriteExt;
+
+    use crate::client_proxy_selector::ClientProxySelector;
+    use crate::stream_reader::StreamReader;
+    use crate::tcp::tcp_handler::TcpServerSetupResult;
+
+    #[tokio::test]
+    async fn setup_uot_server_stream_routes_v1_v2_connect_and_non_connect() {
+        let selector = Arc::new(ClientProxySelector::new(Vec::new()));
+
+        let (s, _c) = tokio::io::duplex(256);
+        let setup = setup_uot_server_stream(
+            UOT_V1_MAGIC_ADDRESS,
+            s,
+            StreamReader::new_with_buffer_size(64),
+            true,
+            false,
+            selector.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(setup, TcpServerSetupResult::MultiDirectionalUdp { .. }));
+
+        for (is_connect, expect_bidi) in [(0u8, false), (1u8, true)] {
+            let (s, mut c) = tokio::io::duplex(256);
+            c.write_all(&[is_connect, 1, 8, 8, 8, 8, 0, 53]).await.unwrap();
+            let setup = setup_uot_server_stream(
+                UOT_V2_MAGIC_ADDRESS,
+                s,
+                StreamReader::new_with_buffer_size(64),
+                true,
+                false,
+                selector.clone(),
+            )
+            .await
+            .unwrap();
+            match (expect_bidi, setup) {
+                (true, TcpServerSetupResult::BidirectionalUdp { remote_location, .. }) => {
+                    assert_eq!(remote_location.to_string(), "8.8.8.8:53");
+                }
+                (false, TcpServerSetupResult::MultiDirectionalUdp { .. }) => {}
+                _ => panic!("unexpected UoT setup result for is_connect={is_connect}"),
+            }
+        }
+    }
+}
