@@ -394,6 +394,23 @@ impl SnellServerHandler {
         })
     }
 
+    fn new_snell_v3_stream(
+        &self,
+        stream: Box<dyn AsyncStream>,
+    ) -> SnellFramedStream<Box<dyn AsyncStream>> {
+        SnellFramedStream::V3(
+            ShadowsocksStream::new(
+                stream,
+                ShadowsocksStreamType::Aead,
+                self.cipher.algorithm(),
+                SNELL_SALT_LEN,
+                self.key.clone(),
+                None,
+            )
+            .with_zero_chunk_eof(),
+        )
+    }
+
     async fn detect_and_frame_stream(
         &self,
         mut server_stream: Box<dyn AsyncStream>,
@@ -424,15 +441,7 @@ impl SnellServerHandler {
                 return Ok((SnellFramedStream::V6(conn), None));
             }
             Some(SnellVersion::V1 | SnellVersion::V2 | SnellVersion::V3) => {
-                let ss_stream = ShadowsocksStream::new(
-                    server_stream,
-                    ShadowsocksStreamType::Aead,
-                    self.cipher.algorithm(),
-                    SNELL_SALT_LEN,
-                    self.key.clone(),
-                    None,
-                );
-                return Ok((SnellFramedStream::V3(ss_stream), None));
+                return Ok((self.new_snell_v3_stream(server_stream), None));
             }
             None => {}
         }
@@ -440,15 +449,7 @@ impl SnellServerHandler {
         // If cipher is not AES-128-GCM, v4/v5/v6 official specs are not
         // applicable; fall back to V3 directly.
         if self.cipher.name() != "aes-128-gcm" {
-            let ss_stream = ShadowsocksStream::new(
-                server_stream,
-                ShadowsocksStreamType::Aead,
-                self.cipher.algorithm(),
-                SNELL_SALT_LEN,
-                self.key.clone(),
-                None,
-            );
-            return Ok((SnellFramedStream::V3(ss_stream), None));
+            return Ok((self.new_snell_v3_stream(server_stream), None));
         }
 
         // Auto-detection between V6 (default mode), V4/V5, and V3:
@@ -538,15 +539,7 @@ impl SnellServerHandler {
                             server_stream,
                             Some(initial_buf.into_boxed_slice()),
                         ));
-                        let ss_stream = ShadowsocksStream::new(
-                            prepended,
-                            ShadowsocksStreamType::Aead,
-                            self.cipher.algorithm(),
-                            SNELL_SALT_LEN,
-                            self.key.clone(),
-                            None,
-                        );
-                        return Ok((SnellFramedStream::V3(ss_stream), None));
+                        return Ok((self.new_snell_v3_stream(prepended), None));
                     }
                 }
             }

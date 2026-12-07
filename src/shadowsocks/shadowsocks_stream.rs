@@ -77,6 +77,7 @@ pub struct ShadowsocksStream {
     is_initial_read: bool,
     is_initial_write: bool,
     is_eof: bool,
+    zero_chunk_eof: bool,
 }
 
 enum DecryptState {
@@ -547,7 +548,15 @@ impl ShadowsocksStream {
             is_initial_read: true,
             is_initial_write: true,
             is_eof: false,
+            zero_chunk_eof: false,
         }
+    }
+
+    /// Treats an encrypted zero-length chunk header (without a body tag) as clean EOF.
+    /// Used by Snell v3 half-close handling while keeping Shadowsocks AEAD behavior unchanged.
+    pub fn with_zero_chunk_eof(mut self) -> Self {
+        self.zero_chunk_eof = true;
+        self
     }
 
     fn process_opening_key(&mut self) -> std::io::Result<()> {
@@ -614,6 +623,15 @@ impl ShadowsocksStream {
                 }
 
                 self.unprocessed_start_offset += data_length_len;
+
+                if self.zero_chunk_eof && data_len_no_tag == 0 {
+                    if self.unprocessed_start_offset == self.unprocessed_end_offset {
+                        self.unprocessed_start_offset = 0;
+                        self.unprocessed_end_offset = 0;
+                    }
+                    self.is_eof = true;
+                    return Ok(DecryptState::NeedData);
+                }
 
                 if available_len - data_length_len < data_len_no_tag + TAG_LEN {
                     self.unprocessed_pending_len = Some(data_len_no_tag);
@@ -1483,6 +1501,7 @@ mod flush_tests {
 mod replay_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[derive(Debug)]
     struct CountingChecker(Arc<AtomicUsize>);
@@ -1526,5 +1545,49 @@ mod replay_tests {
             assert_eq!(reader.try_decrypt().is_ok(), !corrupt);
             assert_eq!(calls.load(Ordering::Relaxed), usize::from(!corrupt));
         }
+    }
+
+    #[tokio::test]
+    async fn snell_v3_zero_chunk_yields_clean_eof_without_body_tag() {
+        let key: Arc<Box<dyn ShadowsocksKey>> = Arc::new(Box::new(
+            super::super::default_key::DefaultKey::new("secret", 16),
+        ));
+        let (server_io, client_io) = tokio::io::duplex(4096);
+        let mut writer = ShadowsocksStream::new(
+            Box::new(client_io),
+            ShadowsocksStreamType::Aead,
+            &aws_lc_rs::aead::AES_128_GCM,
+            16,
+            key.clone(),
+            None,
+        );
+        writer.write_all(b"hello-v3").await.unwrap();
+        // Write only the 18-byte sealed length=0 header (Snell v3 zero chunk, no 16B body tag).
+        let mut len_hdr = vec![0u8; 2 + TAG_LEN];
+        writer
+            .sealing_key
+            .seal_in_place_separate_tag(Aad::empty(), &mut len_hdr[..2])
+            .map(|tag| len_hdr[2..].copy_from_slice(tag.as_ref()))
+            .unwrap();
+        writer.write_cache[writer.write_cache_end_offset..writer.write_cache_end_offset + len_hdr.len()]
+            .copy_from_slice(&len_hdr);
+        writer.write_cache_end_offset += len_hdr.len();
+        writer.flush().await.unwrap();
+
+        let mut reader = ShadowsocksStream::new(
+            Box::new(server_io),
+            ShadowsocksStreamType::Aead,
+            &aws_lc_rs::aead::AES_128_GCM,
+            16,
+            key,
+            None,
+        )
+        .with_zero_chunk_eof();
+        let mut got = [0u8; 8];
+        reader.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"hello-v3");
+        // Keep `writer` alive so only the zero chunk signals EOF (not TCP FIN).
+        assert_eq!(reader.read(&mut [0u8; 1]).await.unwrap(), 0);
+        drop(writer);
     }
 }
