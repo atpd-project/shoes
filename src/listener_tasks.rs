@@ -50,6 +50,16 @@ impl QuicListener {
         count: usize,
         memory_bytes: usize,
     ) -> std::io::Result<Vec<Self>> {
+        Self::bind_all_with_obfs(address, config, count, memory_bytes, None)
+    }
+
+    pub fn bind_all_with_obfs(
+        address: std::net::SocketAddr,
+        config: quinn::ServerConfig,
+        count: usize,
+        memory_bytes: usize,
+        obfs: Option<&crate::config::quic_client::Obfuscation>,
+    ) -> std::io::Result<Vec<Self>> {
         let reuse_port = cfg!(all(
             unix,
             not(any(target_os = "solaris", target_os = "illumos"))
@@ -64,10 +74,11 @@ impl QuicListener {
                     reuse_port,
                     Some(crate::resources::limits().quic_socket_buffer),
                 )?;
-                let (endpoint, released) = crate::quic_endpoint::QuicEndpoint::listen(
+                let (endpoint, released) = crate::quic_endpoint::QuicEndpoint::listen_with_obfs(
                     config.clone(),
                     socket.into(),
                     memory_bytes,
+                    obfs,
                 )?;
                 let _ = QUIC_RETIREMENTS.try_with(|retirements| {
                     retirements.0.lock().push(released);

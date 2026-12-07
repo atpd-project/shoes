@@ -739,7 +739,12 @@ pub type HttpUpgradeServerConfig =
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(bound(deserialize = "P: Deserialize<'de>, R: Deserialize<'de>"))]
 pub struct GrpcServerRecord<P, R> {
-    #[serde(alias = "service", alias = "serviceName", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        alias = "service",
+        alias = "serviceName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub service_name: Option<String>,
     #[serde(alias = "headers", default, skip_serializing_if = "Option::is_none")]
     pub matching_headers: Option<HashMap<String, String>>,
@@ -750,8 +755,7 @@ pub struct GrpcServerRecord<P, R> {
     pub override_rules: NoneOrSome<R>,
 }
 
-pub type GrpcServerConfig =
-    GrpcServerRecord<ServerProxyConfig, ConfigSelection<RuleConfig>>;
+pub type GrpcServerConfig = GrpcServerRecord<ServerProxyConfig, ConfigSelection<RuleConfig>>;
 
 #[derive(Default, Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -922,6 +926,8 @@ pub enum ServerProxyConfig {
     },
     Hysteria2 {
         password: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        obfs: Option<crate::config::quic_client::Obfuscation>,
         #[serde(default = "default_true")]
         udp_enabled: bool,
     },
@@ -1122,6 +1128,8 @@ pub enum ResolvedServerProxyConfig {
     },
     Hysteria2 {
         password: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        obfs: Option<crate::config::quic_client::Obfuscation>,
         udp_enabled: bool,
     },
     TuicV5 {
