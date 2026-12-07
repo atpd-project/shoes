@@ -1,7 +1,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, NONCE_LEN};
+use aws_lc_rs::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey, NONCE_LEN};
 use aws_lc_rs::cipher::{
     AES_128, AES_256, DecryptingKey, DecryptionContext, EncryptingKey, EncryptionContext,
     UnboundCipherKey,
@@ -376,8 +376,8 @@ pub fn decrypt_client_udp_packet_2022(
             payload,
         })
     } else {
-        // ChaCha20-Poly1305 (prepended 12-byte nonce, PSK direct encryption)
-        let min_len = 12 + tag_len + 8 + 8 + 1 + 8 + 2 + 7;
+        // XChaCha20-Poly1305 (prepended 24-byte nonce, PSK direct encryption per SIP022)
+        let min_len = 24 + tag_len + 8 + 8 + 1 + 8 + 2 + 7;
         if data.len() < min_len {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
@@ -385,20 +385,14 @@ pub fn decrypt_client_udp_packet_2022(
             ));
         }
 
-        let nonce_bytes: [u8; 12] = data[..12].try_into().unwrap();
-        let unbound_aead = UnboundKey::new(cipher.algorithm(), key_bytes)
-            .map_err(|_| std::io::Error::other("failed to initialize AEAD key"))?;
-        let less_safe = LessSafeKey::new(unbound_aead);
-
-        let mut ciphertext = data[12..].to_vec();
-        let nonce = Nonce::try_assume_unique_for_key(&nonce_bytes)
-            .map_err(|_| std::io::Error::other("invalid nonce"))?;
-
-        let plain = less_safe
-            .open_in_place(nonce, Aad::empty(), &mut ciphertext)
-            .map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::InvalidData, "2022 ChaCha decrypt failed")
-            })?;
+        let key_32: &[u8; 32] = key_bytes
+            .try_into()
+            .map_err(|_| std::io::Error::other("invalid key length for 2022 ChaCha20-Poly1305"))?;
+        let nonce_24: &[u8; 24] = data[..24].try_into().unwrap();
+        let mut ciphertext = data[24..].to_vec();
+        let plain = xchacha20_poly1305_open_in_place(key_32, nonce_24, &mut ciphertext).map_err(
+            |_| std::io::Error::new(std::io::ErrorKind::InvalidData, "2022 ChaCha decrypt failed"),
+        )?;
 
         let session_id = u64::from_be_bytes(plain[0..8].try_into().unwrap());
         let packet_id = u64::from_be_bytes(plain[8..16].try_into().unwrap());
@@ -501,13 +495,12 @@ pub fn encrypt_server_udp_packet_2022(
         out.extend_from_slice(&plaintext);
         Ok(out)
     } else {
-        // ChaCha20-Poly1305
-        let mut nonce_bytes = [0u8; 12];
-        rand::rng().fill_bytes(&mut nonce_bytes);
-
-        let unbound_aead = UnboundKey::new(cipher.algorithm(), key_bytes)
-            .map_err(|_| std::io::Error::other("failed to initialize AEAD key"))?;
-        let less_safe = LessSafeKey::new(unbound_aead);
+        // XChaCha20-Poly1305 (24-byte nonce per SIP022)
+        let key_32: &[u8; 32] = key_bytes
+            .try_into()
+            .map_err(|_| std::io::Error::other("invalid key length for 2022 ChaCha20-Poly1305"))?;
+        let mut nonce_24 = [0u8; 24];
+        rand::rng().fill_bytes(&mut nonce_24);
 
         let mut plaintext = Vec::with_capacity(8 + 8 + 1 + 8 + 8 + 2 + 19 + payload.len() + 16);
         plaintext.extend_from_slice(&server_session_id.to_be_bytes());
@@ -519,18 +512,100 @@ pub fn encrypt_server_udp_packet_2022(
         write_socks5_target(target, &mut plaintext);
         plaintext.extend_from_slice(payload);
 
-        let nonce = Nonce::try_assume_unique_for_key(&nonce_bytes)
-            .map_err(|_| std::io::Error::other("invalid nonce"))?;
-
-        less_safe
-            .seal_in_place_append_tag(nonce, Aad::empty(), &mut plaintext)
+        xchacha20_poly1305_seal_in_place_append_tag(key_32, &nonce_24, &mut plaintext)
             .map_err(|_| std::io::Error::other("AEAD seal failed"))?;
 
-        let mut out = Vec::with_capacity(12 + plaintext.len());
-        out.extend_from_slice(&nonce_bytes);
+        let mut out = Vec::with_capacity(24 + plaintext.len());
+        out.extend_from_slice(&nonce_24);
         out.extend_from_slice(&plaintext);
         Ok(out)
     }
+}
+
+#[inline]
+fn quarter_round(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
+    state[a] = state[a].wrapping_add(state[b]);
+    state[d] ^= state[a];
+    state[d] = state[d].rotate_left(16);
+
+    state[c] = state[c].wrapping_add(state[d]);
+    state[b] ^= state[c];
+    state[b] = state[b].rotate_left(12);
+
+    state[a] = state[a].wrapping_add(state[b]);
+    state[d] ^= state[a];
+    state[d] = state[d].rotate_left(8);
+
+    state[c] = state[c].wrapping_add(state[d]);
+    state[b] ^= state[c];
+    state[b] = state[b].rotate_left(7);
+}
+
+fn hchacha20(key: &[u8; 32], nonce16: &[u8; 16]) -> [u8; 32] {
+    let mut state = [0u32; 16];
+    state[0] = 0x6170_7865;
+    state[1] = 0x3320_646e;
+    state[2] = 0x7962_2d32;
+    state[3] = 0x6b20_6574;
+    for i in 0..8 {
+        state[4 + i] = u32::from_le_bytes(key[i * 4..(i + 1) * 4].try_into().unwrap());
+    }
+    for i in 0..4 {
+        state[12 + i] = u32::from_le_bytes(nonce16[i * 4..(i + 1) * 4].try_into().unwrap());
+    }
+    for _ in 0..10 {
+        quarter_round(&mut state, 0, 4, 8, 12);
+        quarter_round(&mut state, 1, 5, 9, 13);
+        quarter_round(&mut state, 2, 6, 10, 14);
+        quarter_round(&mut state, 3, 7, 11, 15);
+        quarter_round(&mut state, 0, 5, 10, 15);
+        quarter_round(&mut state, 1, 6, 11, 12);
+        quarter_round(&mut state, 2, 7, 8, 13);
+        quarter_round(&mut state, 3, 4, 9, 14);
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in state[0..4].iter().chain(state[12..16].iter()).enumerate() {
+        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_le_bytes());
+    }
+    out
+}
+
+fn xchacha20_subkey_and_nonce(key: &[u8; 32], nonce24: &[u8; 24]) -> ([u8; 32], [u8; 12]) {
+    let subkey = hchacha20(key, nonce24[..16].try_into().unwrap());
+    let mut subnonce = [0u8; 12];
+    subnonce[4..12].copy_from_slice(&nonce24[16..24]);
+    (subkey, subnonce)
+}
+
+fn xchacha20_poly1305_seal_in_place_append_tag(
+    key: &[u8; 32],
+    nonce24: &[u8; 24],
+    in_out: &mut Vec<u8>,
+) -> std::io::Result<()> {
+    let (subkey, subnonce) = xchacha20_subkey_and_nonce(key, nonce24);
+    let unbound = UnboundKey::new(&CHACHA20_POLY1305, &subkey)
+        .map_err(|_| std::io::Error::other("failed to initialize XChaCha20 key"))?;
+    let nonce = Nonce::try_assume_unique_for_key(&subnonce)
+        .map_err(|_| std::io::Error::other("invalid nonce"))?;
+    LessSafeKey::new(unbound)
+        .seal_in_place_append_tag(nonce, Aad::empty(), in_out)
+        .map_err(|_| std::io::Error::other("XChaCha20-Poly1305 seal failed"))
+}
+
+fn xchacha20_poly1305_open_in_place<'a>(
+    key: &[u8; 32],
+    nonce24: &[u8; 24],
+    in_out: &'a mut [u8],
+) -> std::io::Result<&'a [u8]> {
+    let (subkey, subnonce) = xchacha20_subkey_and_nonce(key, nonce24);
+    let unbound = UnboundKey::new(&CHACHA20_POLY1305, &subkey)
+        .map_err(|_| std::io::Error::other("failed to initialize XChaCha20 key"))?;
+    let nonce = Nonce::try_assume_unique_for_key(&subnonce)
+        .map_err(|_| std::io::Error::other("invalid nonce"))?;
+    LessSafeKey::new(unbound)
+        .open_in_place(nonce, Aad::empty(), in_out)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "XChaCha20 open failed"))
+        .map(|slice| &*slice)
 }
 
 // ---------------------------------------------------------------------------
@@ -672,11 +747,8 @@ mod tests {
                 out.extend_from_slice(&plain);
                 out
             } else {
-                let mut nonce_bytes = [0u8; 12];
-                rand::rng().fill_bytes(&mut nonce_bytes);
-
-                let unbound = UnboundKey::new(cipher.algorithm(), &key_bytes).unwrap();
-                let less_safe = LessSafeKey::new(unbound);
+                let mut nonce_24 = [0u8; 24];
+                rand::rng().fill_bytes(&mut nonce_24);
 
                 let mut plain = Vec::new();
                 plain.extend_from_slice(&client_session_id.to_be_bytes());
@@ -687,12 +759,10 @@ mod tests {
                 write_socks5_target(&target, &mut plain);
                 plain.extend_from_slice(payload);
 
-                let nonce = Nonce::try_assume_unique_for_key(&nonce_bytes).unwrap();
-                less_safe
-                    .seal_in_place_append_tag(nonce, Aad::empty(), &mut plain)
-                    .unwrap();
+                let key_32: &[u8; 32] = key_bytes.as_ref().try_into().unwrap();
+                xchacha20_poly1305_seal_in_place_append_tag(key_32, &nonce_24, &mut plain).unwrap();
 
-                let mut out = nonce_bytes.to_vec();
+                let mut out = nonce_24.to_vec();
                 out.extend_from_slice(&plain);
                 out
             };
@@ -720,7 +790,38 @@ mod tests {
             .unwrap();
 
             assert!(!server_response.is_empty());
+            if !is_aes {
+                let key_32: &[u8; 32] = key_bytes.as_ref().try_into().unwrap();
+                let nonce_24: &[u8; 24] = server_response[..24].try_into().unwrap();
+                let mut body = server_response[24..].to_vec();
+                let plain = xchacha20_poly1305_open_in_place(key_32, nonce_24, &mut body).unwrap();
+                assert_eq!(&plain[0..8], &server_session_id.to_be_bytes());
+                assert_eq!(&plain[8..16], &server_packet_id.to_be_bytes());
+                assert_eq!(plain[16], TYPE_SERVER_PAYLOAD);
+                assert_eq!(&plain[25..33], &client_session_id.to_be_bytes());
+                assert!(plain.ends_with(b"pong 2022"));
+            }
         }
+    }
+
+    #[test]
+    fn test_hchacha20_rfc_vector() {
+        // Test vector from draft-irtf-cfrg-xchacha Section 2.2.1.
+        let key: [u8; 32] = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d,
+            0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+            0x1c, 0x1d, 0x1e, 0x1f,
+        ];
+        let nonce: [u8; 16] = [
+            0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00, 0x00, 0x31, 0x41,
+            0x59, 0x27,
+        ];
+        let expected: [u8; 32] = [
+            0x82, 0x41, 0x3b, 0x42, 0x27, 0xb2, 0x7b, 0xfe, 0xd3, 0x0e, 0x42, 0x50, 0x8a, 0x87,
+            0x7d, 0x73, 0xa0, 0xf9, 0xe4, 0xd5, 0x8a, 0x74, 0xa8, 0x53, 0xc1, 0x2e, 0xc4, 0x13,
+            0x26, 0xd3, 0xec, 0xdc,
+        ];
+        assert_eq!(hchacha20(&key, &nonce), expected);
     }
 
     #[test]
