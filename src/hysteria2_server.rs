@@ -827,19 +827,33 @@ async fn read_varint(
     Ok(value)
 }
 
+pub struct Hysteria2ServerOptions {
+    pub password: Arc<str>,
+    pub obfs: Option<crate::config::quic_client::Obfuscation>,
+    pub udp_enabled: bool,
+}
+
 pub async fn start_hysteria2_server(
     bind_address: SocketAddr,
     quic_server_config: Arc<dyn quinn::crypto::ServerConfig>,
-    hysteria2_password: Arc<str>,
+    options: Hysteria2ServerOptions,
     client_proxy_selector: Arc<ClientProxySelector>,
     resolver: Arc<dyn Resolver>,
     num_endpoints: usize,
-    udp_enabled: bool,
 ) -> std::io::Result<Vec<JoinHandle<()>>> {
+    let Hysteria2ServerOptions {
+        password: hysteria2_password,
+        obfs,
+        udp_enabled,
+    } = options;
     let mut join_handles = vec![];
     let mut server_config = quinn::ServerConfig::with_crypto(quic_server_config);
 
     let memory_bytes = crate::resources::configure_quic(&mut server_config, 4096, 1024);
+    let mut mtu_discovery = quinn::MtuDiscoveryConfig::default();
+    if obfs.is_some() {
+        mtu_discovery.upper_bound(1452 - crate::quic_client::salamander::OVERHEAD);
+    }
     Arc::get_mut(&mut server_config.transport)
         .unwrap()
         // HTTP/3 control and QPACK streams are independent of application stream limits.
@@ -850,17 +864,18 @@ pub async fn start_hysteria2_server(
         .initial_mtu(1200)
         .min_mtu(1200)
         // Enable MTU discovery for larger packets on capable networks
-        .mtu_discovery_config(Some(quinn::MtuDiscoveryConfig::default()))
-        // Enable GSO (Generic Segmentation Offload) for better throughput
-        .enable_segmentation_offload(true)
+        .mtu_discovery_config(Some(mtu_discovery))
+        // Salamander transmits single obfuscated UDP datagrams without GSO segmentation.
+        .enable_segmentation_offload(obfs.is_none())
         // Lower initial RTT estimate for faster initial window growth
         .initial_rtt(Duration::from_millis(100));
 
-    for endpoint in crate::listener_tasks::QuicListener::bind_all(
+    for endpoint in crate::listener_tasks::QuicListener::bind_all_with_obfs(
         bind_address,
         server_config,
         num_endpoints,
         memory_bytes,
+        obfs.as_ref(),
     )? {
         let resolver = resolver.clone();
         let client_proxy_selector = client_proxy_selector.clone();
@@ -1146,6 +1161,7 @@ mod tcp_tests {
 #[cfg(test)]
 mod auth_tests {
     use super::*;
+    use quinn::Runtime as _;
 
     #[tokio::test]
     async fn hostname_first_association_routes_each_datagram_and_preserves_reply_sources() {
@@ -1287,6 +1303,99 @@ mod auth_tests {
                     assert_eq!(response.headers()["hysteria-udp"], "true");
                 }
             }
+            assert!(!serving.is_finished());
+            driving.abort();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn salamander_hysteria2_server_accepts_obfuscated_and_rejects_plain_quic() {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let (client_config, server_config) = crate::quic_endpoint::test_configs();
+            let obfs = crate::config::quic_client::Obfuscation::Salamander {
+                password: crate::config::quic_client::Secret("salamander-psk".into()),
+            };
+            let (server, _released) = crate::quic_endpoint::QuicEndpoint::listen_with_obfs(
+                server_config,
+                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+                0,
+                Some(&obfs),
+            )
+            .unwrap();
+            let address = server.local_addr().unwrap();
+
+            let plain_udp = quinn::TokioRuntime
+                .wrap_udp_socket(std::net::UdpSocket::bind("127.0.0.1:0").unwrap())
+                .unwrap();
+            let mut plain_client = quinn::Endpoint::new_with_abstract_socket(
+                quinn::EndpointConfig::default(),
+                None,
+                plain_udp,
+                Arc::new(quinn::TokioRuntime),
+            )
+            .unwrap();
+            plain_client.set_default_client_config(client_config.clone());
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_millis(400),
+                    plain_client.connect(address, "localhost").unwrap(),
+                )
+                .await
+                .is_err()
+            );
+
+            let serving = tokio::spawn(async move {
+                let incoming = server.accept().await.unwrap();
+                process_connection(
+                    Arc::new(ClientProxySelector::new(Vec::new())),
+                    Arc::new(crate::resolver::NativeResolver::new()),
+                    "secret".into(),
+                    incoming.accept().unwrap(),
+                    true,
+                )
+                .await
+            });
+
+            let wrapped = crate::quic_client::salamander::Salamander::wrap(
+                quinn::TokioRuntime
+                    .wrap_udp_socket(std::net::UdpSocket::bind("127.0.0.1:0").unwrap())
+                    .unwrap(),
+                obfs.password().clone(),
+            );
+            let mut obfs_client = quinn::Endpoint::new_with_abstract_socket(
+                quinn::EndpointConfig::default(),
+                None,
+                wrapped,
+                Arc::new(quinn::TokioRuntime),
+            )
+            .unwrap();
+            obfs_client.set_default_client_config(client_config);
+
+            let connection = obfs_client
+                .connect(address, "localhost")
+                .unwrap()
+                .await
+                .unwrap();
+            let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(connection))
+                .await
+                .unwrap();
+            let driving = tokio::spawn(async move {
+                let _ = futures::future::poll_fn(|cx| driver.poll_close(cx)).await;
+            });
+            let mut stream = sender
+                .send_request(auth_request(
+                    "https://hysteria/auth",
+                    "POST",
+                    Some(b"secret"),
+                ))
+                .await
+                .unwrap();
+            stream.finish().await.unwrap();
+            let response = stream.recv_response().await.unwrap();
+            assert_eq!(response.status().as_u16(), 233);
+            assert_eq!(response.headers()["hysteria-udp"], "true");
             assert!(!serving.is_finished());
             driving.abort();
         })

@@ -201,7 +201,7 @@ async fn wait_for_slot(budget: &Arc<Budget>) -> BudgetPermit {
     }
 }
 
-fn configs() -> (quinn::ClientConfig, quinn::ServerConfig) {
+pub(crate) fn configs() -> (quinn::ClientConfig, quinn::ServerConfig) {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(cert.cert.der().clone()).unwrap();

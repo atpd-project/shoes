@@ -292,6 +292,7 @@ fn create_test_server_config_hysteria2() -> ServerConfig {
             .into(),
         protocol: ServerProxyConfig::Hysteria2 {
             password: "hysteria_pass".to_string(),
+            obfs: None,
             udp_enabled: true,
         },
         transport: Transport::Quic,
@@ -460,8 +461,44 @@ fn test_server_config_hysteria2() {
         serde_yaml::from_str(&yaml_str).expect("Failed to deserialize");
     assert!(matches!(
         deserialized.protocol,
-        ServerProxyConfig::Hysteria2 { .. }
+        ServerProxyConfig::Hysteria2 { obfs: None, .. }
     ));
+
+    let with_salamander = r#"
+address: 127.0.0.1:443
+transport: quic
+protocol:
+  type: hysteria2
+  password: hysteria_pass
+  obfs:
+    type: salamander
+    password: obfs-password
+quic_settings:
+  cert: hysteria.crt
+  key: hysteria.key
+  alpn_protocols: hysteria
+"#;
+    let parsed: ServerConfig =
+        serde_yaml::from_str(with_salamander).expect("Failed to deserialize salamander");
+    match parsed.protocol {
+        ServerProxyConfig::Hysteria2 {
+            obfs: Some(obfs), ..
+        } => {
+            assert_eq!(obfs.password().0, "obfs-password");
+            obfs.validate().expect("valid salamander password");
+        }
+        other => panic!("unexpected protocol: {other:?}"),
+    }
+
+    let short_salamander = with_salamander.replace("obfs-password", "abc");
+    let parsed_short: ServerConfig = serde_yaml::from_str(&short_salamander).unwrap();
+    let ServerProxyConfig::Hysteria2 {
+        obfs: Some(obfs), ..
+    } = parsed_short.protocol
+    else {
+        panic!("expected Hysteria2 obfs");
+    };
+    assert!(obfs.validate().is_err());
 }
 
 #[test]
@@ -958,8 +995,7 @@ fn masque_config_deserialization_defaults_and_validation() {
             ]
         }
     }]);
-    let configs: Vec<crate::config::Config> =
-        serde_yaml::from_str(&quic_yaml.to_string()).unwrap();
+    let configs: Vec<crate::config::Config> = serde_yaml::from_str(&quic_yaml.to_string()).unwrap();
     let ServerConfig { protocol, .. } = match &configs[0] {
         crate::config::Config::Server(s) => s,
         _ => panic!("expected server"),
@@ -1079,10 +1115,7 @@ fn masque_config_deserialization_defaults_and_validation() {
         "unknown field on MasqueServerConfig must fail"
     );
     assert!(
-        serde_yaml::from_str::<MasqueUserConfig>(
-            "username: a\npassword: b\nextra: true"
-        )
-        .is_err(),
+        serde_yaml::from_str::<MasqueUserConfig>("username: a\npassword: b\nextra: true").is_err(),
         "unknown field on MasqueUserConfig must fail"
     );
 
