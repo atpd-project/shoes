@@ -32,6 +32,7 @@ protocol:
   username: string             # Basic Auth username
   password: string             # Basic Auth password
   padding: true                # Default: true (enables padding protocol)
+  udp_enabled: true            # Default: true (enables UDP over TCP)
 ```
 
 NaiveProxy retains its own HTTP/2 client transport policies, independent of
