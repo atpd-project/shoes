@@ -21,7 +21,7 @@ use crate::reality::RealityClientHandler;
 use crate::resolver::Resolver;
 use crate::rustls_config_util::try_create_client_config;
 use crate::shadow_tls::ShadowTlsClientHandler;
-use crate::shadowsocks::ShadowsocksTcpClientHandler;
+use crate::shadowsocks::{ShadowsocksCipher, ShadowsocksTcpClientHandler};
 use crate::snell::snell_handler::SnellClientHandler;
 use crate::socks_handler::SocksTcpClientHandler;
 use crate::tcp::tcp_handler::TcpClientHandler;
@@ -128,9 +128,38 @@ pub(crate) fn create_with_hop_context(
             h2mux,
         } => with_h2mux(create_shadowsocks_handler(config, udp_enabled), h2mux),
         ResolvedClientProxyConfig::Snell {
-            config,
+            cipher,
+            password,
             udp_enabled,
-        } => create_snell_handler(config, udp_enabled),
+            version,
+            userkey,
+            reuse,
+            mode,
+            quic_proxy_mode,
+            obfs_mode,
+            obfs_host,
+            obfs_uri,
+        } => {
+            let mut handler = SnellClientHandler::new(
+                ShadowsocksCipher::try_from(cipher.as_str()).expect("cipher validated"),
+                &password,
+                udp_enabled,
+                version.as_deref(),
+                mode.as_deref(),
+                userkey.as_deref(),
+                reuse,
+                quic_proxy_mode,
+            );
+            if let Some(obfs_str) = obfs_mode {
+                use crate::snell::obfs::SnellObfsMode;
+                handler = handler.with_obfs(
+                    SnellObfsMode::parse(&obfs_str),
+                    obfs_host.as_deref(),
+                    obfs_uri.as_deref(),
+                );
+            }
+            Ok(Box::new(handler))
+        }
         ResolvedClientProxyConfig::Vless {
             user_id,
             udp_enabled,
@@ -306,26 +335,6 @@ fn create_shadowsocks_handler(
             udp_enabled,
         ),
     })
-}
-
-fn create_snell_handler(
-    config: ShadowsocksConfig,
-    udp_enabled: bool,
-) -> std::io::Result<Box<dyn TcpClientHandler>> {
-    match config {
-        ShadowsocksConfig::Legacy { cipher, password } => Ok(Box::new(SnellClientHandler::new(
-            cipher,
-            &password,
-            udp_enabled,
-            None,
-            None,
-        ))),
-        ShadowsocksConfig::Aead2022 { .. } => {
-            panic!(
-                "Snell does not support shadowsocks 2022 ciphers (checked during config validation)"
-            )
-        }
-    }
 }
 
 fn with_h2mux(

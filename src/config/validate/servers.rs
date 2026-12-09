@@ -222,6 +222,123 @@ pub(super) enum ServerProtocolContext {
     Quic,
 }
 
+/// Snell server secrets and users, as sing-box `option/snell.go` and
+/// snell-server v6 (PSK length 12..255) check them.
+fn validate_snell_server(
+    cipher: &str,
+    password: &str,
+    version: Option<&str>,
+    mode: Option<&str>,
+    users: Option<&OneOrSome<super::super::types::SnellUserConfig>>,
+    authentication: Option<&str>,
+    obfs_mode: Option<&str>,
+) -> std::io::Result<()> {
+    use crate::snell::snell_handler::SnellVersion;
+    use crate::snell::v6::SnellV6Mode;
+
+    fn invalid(message: impl Into<String>) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            message.into(),
+        ))
+    }
+
+    let version = version.and_then(SnellVersion::parse);
+    if let Some(obfs) = obfs_mode {
+        let obfs_norm = obfs.to_ascii_lowercase();
+        match obfs_norm.as_str() {
+            "" | "none" => {}
+            "tls" => {
+                return invalid(
+                    "snell: TLS obfs is unsupported for version 5; use ShadowTLS instead",
+                );
+            }
+            "http" => {
+                if version != Some(SnellVersion::V5) {
+                    return invalid("snell: obfs is only supported for version 5");
+                }
+            }
+            _ => {
+                return invalid("snell: version 5 only supports http obfs");
+            }
+        }
+    }
+    let v6_length = |psk: &str, field: &str| {
+        if version == Some(SnellVersion::V6) && !(12..=255).contains(&psk.len()) {
+            return invalid(format!("Snell v6 {field} must be 12 to 255 bytes"));
+        }
+        Ok(())
+    };
+    let Some(users) = users else {
+        if authentication.is_some() {
+            return invalid("Snell multi_user_authentication requires users");
+        }
+        validate_nonempty_secret(password, "Snell")?;
+        return v6_length(password, "password");
+    };
+    if !matches!(
+        version,
+        Some(SnellVersion::V4 | SnellVersion::V5 | SnellVersion::V6)
+    ) {
+        return invalid("Snell users require version v4, v5 or v6");
+    }
+    if cipher != "aes-128-gcm" {
+        return invalid("Snell users require cipher aes-128-gcm");
+    }
+    let mut seen = HashSet::new();
+    match authentication.unwrap_or("userkey") {
+        "userkey" => {
+            validate_nonempty_secret(password, "Snell")?;
+            v6_length(password, "password")?;
+            for user in users.iter() {
+                if user.password.is_some() {
+                    return invalid(
+                        "Snell users[].password is not allowed with userkey authentication",
+                    );
+                }
+                let key = user.userkey.as_deref().unwrap_or_default();
+                if !(1..=255).contains(&key.len()) {
+                    return invalid("Snell users[].userkey must be 1 to 255 bytes");
+                }
+                if !seen.insert(key) {
+                    return invalid("Snell users[].userkey must be unique");
+                }
+            }
+        }
+        "psk" => {
+            if !password.is_empty() {
+                return invalid(
+                    "Snell password is not allowed with psk authentication; set users[].password",
+                );
+            }
+            if version == Some(SnellVersion::V6)
+                && mode.and_then(SnellV6Mode::parse) == Some(SnellV6Mode::UnsafeRaw)
+            {
+                return invalid("Snell psk authentication is unavailable in v6 unsafe-raw mode");
+            }
+            for user in users.iter() {
+                if user.userkey.is_some() {
+                    return invalid("Snell users[].userkey is not allowed with psk authentication");
+                }
+                let psk = user.password.as_deref().unwrap_or_default();
+                if psk.is_empty() {
+                    return invalid("Snell users[].password must not be empty");
+                }
+                v6_length(psk, "users[].password")?;
+                if !seen.insert(psk) {
+                    return invalid("Snell users[].password must be unique");
+                }
+            }
+        }
+        other => {
+            return invalid(format!(
+                "Snell multi_user_authentication must be userkey or psk, got {other}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_server_auth(protocol: &ServerProxyConfig) -> std::io::Result<()> {
     match protocol {
         ServerProxyConfig::Http { username, password } => {
@@ -258,8 +375,25 @@ pub(super) fn validate_server_auth(protocol: &ServerProxyConfig) -> std::io::Res
                 validate_nonempty_secret(password, "Trojan Shadowsocks")?;
             }
         }
-        ServerProxyConfig::Snell { password, .. }
-        | ServerProxyConfig::Hysteria2 { password, .. }
+        ServerProxyConfig::Snell {
+            cipher,
+            password,
+            version,
+            mode,
+            users,
+            multi_user_authentication,
+            obfs_mode,
+            ..
+        } => validate_snell_server(
+            cipher,
+            password,
+            version.as_deref(),
+            mode.as_deref(),
+            users.as_ref(),
+            multi_user_authentication.as_deref(),
+            obfs_mode.as_deref(),
+        )?,
+        ServerProxyConfig::Hysteria2 { password, .. }
         | ServerProxyConfig::TuicV5 { password, .. } => {
             validate_nonempty_secret(password, &protocol.to_string())?;
         }
@@ -653,12 +787,18 @@ pub(super) fn resolve_server_proxy_config(
             udp_enabled,
             version,
             mode,
+            users,
+            multi_user_authentication,
+            obfs_mode,
         } => ResolvedServerProxyConfig::Snell {
             cipher: Compiled::new(cipher.clone(), cipher.parse()?),
             password,
             udp_enabled,
             version,
             mode,
+            users: users.map(OneOrSome::into_vec).unwrap_or_default(),
+            multi_user_authentication,
+            obfs_mode,
         },
         ServerProxyConfig::Vless {
             user_id,

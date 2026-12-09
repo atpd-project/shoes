@@ -39,22 +39,6 @@ pub const MAX_PAYLOAD_LENGTH: usize = 0x3FFF;
 
 const V4_READ_BUFFER_SIZE: usize = 64 * 1024;
 
-const ZERO_CHUNK_KIND: io::ErrorKind = io::ErrorKind::UnexpectedEof;
-const ZERO_CHUNK_MSG: &str = "snell: zero chunk";
-
-/// True iff the I/O error is the v4 zero-chunk half-close signal.
-#[allow(dead_code)]
-pub fn is_zero_chunk(err: &io::Error) -> bool {
-    err.kind() == ZERO_CHUNK_KIND
-        && err
-            .get_ref()
-            .is_some_and(|e| e.to_string() == ZERO_CHUNK_MSG)
-}
-
-pub(super) fn zero_chunk_err() -> io::Error {
-    io::Error::new(ZERO_CHUNK_KIND, ZERO_CHUNK_MSG)
-}
-
 pub fn increment_nonce(nonce: &mut [u8; V4_NONCE_SIZE]) {
     for byte in nonce.iter_mut() {
         *byte = byte.wrapping_add(1);
@@ -466,7 +450,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for V4Conn<S> {
                             header_buf: [0u8; V4_HEADER_CIPHER_SIZE],
                             header_progress: 0,
                         };
-                        return Poll::Ready(Err(zero_chunk_err()));
+                        // A zero chunk ends the session: report clean EOF, as meow-rs does.
+                        return Poll::Ready(Ok(()));
                     }
                     if payload_len > MAX_PAYLOAD_LENGTH || padding_len > MAX_PAYLOAD_LENGTH {
                         return Poll::Ready(Err(io::Error::new(
@@ -553,6 +538,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for V4Conn<S> {
                     return Poll::Ready(Ok(consumed));
                 }
             }
+        }
+
+        // A flush may have sent the staged frame; report its count once.
+        if this.writer.pending_input > 0 {
+            return Poll::Ready(Ok(std::mem::take(&mut this.writer.pending_input)));
         }
 
         if buf.is_empty() {
@@ -676,8 +666,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncWriteMessage for V4Conn<S> {
         if this.writer.pending_off < this.writer.pending.len() {
             ready!(drain_writer(&mut this.writer, &mut this.inner, cx))?;
         }
+        // A retry after Pending: this packet is already staged (and maybe sent by a flush).
+        if std::mem::take(&mut this.writer.pending_input) > 0 {
+            return Poll::Ready(Ok(()));
+        }
         this.stage_packet_frame(buf)?;
         ready!(drain_writer(&mut this.writer, &mut this.inner, cx))?;
+        this.writer.pending_input = 0;
         Poll::Ready(Ok(()))
     }
 }
@@ -756,7 +751,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn v4_zero_chunk_surfaces_as_tagged_error() {
+    async fn v4_zero_chunk_reads_as_eof() {
         let (a, b) = tokio::io::duplex(8192);
         let psk: Arc<[u8]> = Arc::from(b"k".as_slice());
         let mut alice = V4Conn::new(a, Arc::clone(&psk));
@@ -774,7 +769,85 @@ mod tests {
         assert_eq!(&buf, b"abc");
 
         let mut more = [0u8; 1];
-        let err = bob.read_exact(&mut more).await.unwrap_err();
-        assert!(is_zero_chunk(&err), "expected zero-chunk tag, got {err:?}");
+        assert_eq!(bob.read(&mut more).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn v4_poll_write_after_flush_does_not_resend_staged_frame() {
+        let (a, b) = tokio::io::duplex(64);
+        let psk: Arc<[u8]> = Arc::from(b"shared-psk".as_slice());
+        let mut writer = V4Conn::new(a, Arc::clone(&psk));
+        let mut reader = V4Conn::new(b, psk);
+
+        let buf: Vec<u8> = (0..4000u32).map(|i| (i % 251) as u8).collect();
+
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(&waker);
+        let poll_res = Pin::new(&mut writer).poll_write(&mut cx, &buf);
+        assert!(poll_res.is_pending());
+
+        let staged_input = writer.writer.pending_input;
+        assert!(staged_input > 0);
+
+        let reader_task = tokio::spawn(async move {
+            let mut received = Vec::new();
+            reader.read_to_end(&mut received).await.unwrap();
+            received
+        });
+
+        writer.flush().await.unwrap();
+
+        let Poll::Ready(Ok(n)) = Pin::new(&mut writer).poll_write(&mut cx, &buf) else {
+            panic!("expected Ready(Ok(n)) from follow-up poll_write");
+        };
+        assert_eq!(n, staged_input);
+
+        writer.write_all(&buf[n..]).await.unwrap();
+        writer.shutdown().await.unwrap();
+
+        let received = reader_task.await.unwrap();
+        assert_eq!(received.len(), buf.len());
+        assert_eq!(received, buf);
+    }
+
+    #[tokio::test]
+    async fn v4_poll_write_message_retry_after_flush_sends_packet_once() {
+        let (a, b) = tokio::io::duplex(64);
+        let psk: Arc<[u8]> = Arc::from(b"shared-psk".as_slice());
+        let mut writer = V4Conn::new(a, Arc::clone(&psk));
+        let mut reader = V4Conn::new(b, psk);
+        let packet: Vec<u8> = (0..4000u32).map(|i| (i % 251) as u8).collect();
+
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(&waker);
+        assert!(Pin::new(&mut writer)
+            .poll_write_message(&mut cx, &packet)
+            .is_pending());
+
+        let reader_task = tokio::spawn(async move {
+            let mut packets = Vec::new();
+            loop {
+                let mut data = vec![0u8; 8192];
+                let mut read_buf = ReadBuf::new(&mut data);
+                std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read_message(cx, &mut read_buf))
+                    .await
+                    .unwrap();
+                if read_buf.filled().is_empty() {
+                    return packets;
+                }
+                packets.push(read_buf.filled().to_vec());
+            }
+        });
+
+        writer.flush().await.unwrap();
+        assert!(matches!(
+            Pin::new(&mut writer).poll_write_message(&mut cx, &packet),
+            Poll::Ready(Ok(()))
+        ));
+        // The next stream write must not report a stale count.
+        writer.write_all(b"tail").await.unwrap();
+        writer.shutdown().await.unwrap();
+
+        assert_eq!(reader_task.await.unwrap(), vec![packet, b"tail".to_vec()]);
     }
 }

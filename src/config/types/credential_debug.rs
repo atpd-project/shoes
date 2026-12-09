@@ -219,7 +219,7 @@ fn derived_keys() {
         secrets,
     );
     check(
-        &SnellClientHandler::new(cipher, PASSWORD, false, None, None),
+        &SnellClientHandler::new(cipher, PASSWORD, false, None, None, None, false, false),
         secrets,
     );
     check(

@@ -894,4 +894,238 @@ mod tests {
             "74775765529397f99a20650432f5918f9d8c2d8500f2006bceaf7154a48df67c"
         );
     }
+
+    // ─── Golden comparison tests against Go sing-snell (commit e056cb336137) ─
+
+    use super::super::v6_golden_data::*;
+
+    #[test]
+    fn profile_matches_go_golden() {
+        for golden in GOLDEN_CASES {
+            let p = ShapeProfile::new(golden.psk_bytes);
+            let k = &p.keys;
+
+            assert_eq!(
+                k.lane(Lane::Params),
+                golden.ns_profile,
+                "ns_profile mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                k.lane(Lane::Prefix),
+                golden.ns_prefix,
+                "ns_prefix mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                k.lane(Lane::Motif),
+                golden.ns_motif,
+                "ns_motif mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                k.lane(Lane::Salt),
+                golden.ns_salt,
+                "ns_salt mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                k.lane(Lane::Mix),
+                golden.ns_mix,
+                "ns_mix mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                k.lane(Lane::Chunk),
+                golden.ns_chunk,
+                "ns_chunk mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                k.lane(Lane::Write),
+                golden.ns_write,
+                "ns_write mismatch for {}",
+                golden.psk
+            );
+
+            assert_eq!(
+                p.salt_block_len(),
+                golden.salt_block_len,
+                "salt_block_len mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.prefix_lo,
+                golden.prefix_min_record,
+                "prefix_lo mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.prefix_hi,
+                golden.prefix_max_record,
+                "prefix_hi mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.pad_lo,
+                golden.pad_min,
+                "pad_lo mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.pad_hi,
+                golden.pad_max,
+                "pad_hi mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.always_padded,
+                golden.pad_count,
+                "always_padded mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.pad_every,
+                golden.pad_interval,
+                "pad_every mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.small_payload,
+                golden.small_limit,
+                "small_payload mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.lead_records,
+                golden.write_first,
+                "lead_records mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.lead_targets,
+                golden.write_seq,
+                "lead_targets mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.targets,
+                golden.write_buckets,
+                "targets mismatch for {}",
+                golden.psk
+            );
+            let expected_jitter = if golden.write_policy == 2 {
+                Some(golden.write_jitter)
+            } else {
+                None
+            };
+            assert_eq!(
+                p.target_jitter,
+                expected_jitter,
+                "target_jitter mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.target_spread_pct,
+                golden.write_jitter_pct,
+                "target_spread_pct mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.interleave_rounds,
+                golden.mix_rounds,
+                "interleave_rounds mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.budget_initial,
+                golden.chunk_initial,
+                "budget_initial mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.budget_first,
+                golden.first_record_cap,
+                "budget_first mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.budget_max,
+                golden.chunk_max,
+                "budget_max mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.budget_step,
+                golden.chunk_step,
+                "budget_step mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.idle_reset_secs,
+                golden.idle_reset_secs,
+                "idle_reset_secs mismatch for {}",
+                golden.psk
+            );
+        }
+    }
+
+    #[test]
+    fn salt_block_matches_go_golden() {
+        for golden in GOLDEN_CASES {
+            let p = ShapeProfile::new(golden.psk_bytes);
+            let mut block = vec![0u8; p.salt_block_len()];
+            p.write_salt_block(&FIXED_SALT, &mut block);
+            assert_eq!(
+                to_hex(&block),
+                golden.salt_block_hex,
+                "salt_block mismatch for {}",
+                golden.psk
+            );
+            assert_eq!(
+                p.read_salt_block(&block),
+                FIXED_SALT,
+                "read_salt_block mismatch for {}",
+                golden.psk
+            );
+        }
+    }
+
+    #[test]
+    fn seq_table_matches_go_golden() {
+        for golden in GOLDEN_CASES {
+            let p = ShapeProfile::new(golden.psk_bytes);
+            for seq_gold in &golden.seq_table {
+                let seq = seq_gold.seq;
+                let prefix = p.prefix_len(seq);
+                assert_eq!(
+                    prefix,
+                    seq_gold.prefix_len,
+                    "prefix_len mismatch for {} seq {}",
+                    golden.psk,
+                    seq
+                );
+                for (i, &payload) in [0, 1, 100, 1400].iter().enumerate() {
+                    let pad_non_opening = p.padding_len(seq, payload, prefix, false);
+                    assert_eq!(
+                        pad_non_opening,
+                        seq_gold.pad_non_opening[i],
+                        "non-opening pad mismatch for {} seq {} payload {}",
+                        golden.psk,
+                        seq,
+                        payload
+                    );
+                    let pad_opening = p.padding_len(seq, payload, prefix, true);
+                    assert_eq!(
+                        pad_opening,
+                        seq_gold.pad_opening[i],
+                        "opening pad mismatch for {} seq {} payload {}",
+                        golden.psk,
+                        seq,
+                        payload
+                    );
+                }
+            }
+        }
+    }
 }

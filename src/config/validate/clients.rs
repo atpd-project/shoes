@@ -142,6 +142,141 @@ pub(super) fn validate_client_proxy_config(
     crate::config::lower::client_protocol(config.clone(), None, Some(pems), default_sni).map(drop)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn validate_snell_client(
+    cipher: &str,
+    password: &str,
+    udp_enabled: bool,
+    version: Option<&str>,
+    userkey: Option<&str>,
+    reuse: bool,
+    mode: Option<&str>,
+    quic_proxy_mode: bool,
+    obfs_mode: Option<&str>,
+) -> std::io::Result<()> {
+    if cipher.contains("2022") {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Snell does not support shadowsocks 2022 ciphers",
+        ));
+    }
+    if crate::shadowsocks::ShadowsocksCipher::try_from(cipher).is_err() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("unsupported cipher: {cipher}"),
+        ));
+    }
+    let ver = version
+        .and_then(crate::snell::snell_handler::SnellVersion::parse)
+        .unwrap_or(if cipher == "aes-128-gcm" {
+            crate::snell::snell_handler::SnellVersion::V4
+        } else {
+            crate::snell::snell_handler::SnellVersion::V3
+        });
+
+    if ver == crate::snell::snell_handler::SnellVersion::V6
+        && !(12..=255).contains(&password.len())
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "snell: psk length must be between 12 and 255 bytes",
+        ));
+    }
+
+    if reuse && ver < crate::snell::snell_handler::SnellVersion::V4 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "snell: reuse requires version 4 or above",
+        ));
+    }
+
+    if udp_enabled && ver < crate::snell::snell_handler::SnellVersion::V3 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "snell: UDP requires version 3 or above",
+        ));
+    }
+
+    if userkey.is_some() && ver < crate::snell::snell_handler::SnellVersion::V4 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "snell: userkey requires version 4 or above",
+        ));
+    }
+
+    if let Some(key) = userkey {
+        if key.len() > 255 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "snell: userkey too long",
+            ));
+        }
+    }
+
+    if mode.is_some() && ver != crate::snell::snell_handler::SnellVersion::V6 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "snell: mode is only supported for version 6",
+        ));
+    }
+
+    if let Some(m) = mode {
+        if crate::snell::v6::SnellV6Mode::parse(m).is_none() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("snell: unknown mode: {m}"),
+            ));
+        }
+    }
+
+    if quic_proxy_mode && ver < crate::snell::snell_handler::SnellVersion::V5 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "snell: quic_proxy_mode requires version 5 or above",
+        ));
+    }
+
+    if let Some(obfs) = obfs_mode {
+        let obfs_norm = obfs.to_ascii_lowercase();
+        match obfs_norm.as_str() {
+            "" | "none" => {}
+            "http" => {
+                if ver == crate::snell::snell_handler::SnellVersion::V6 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "snell: obfs is not supported for version 6",
+                    ));
+                }
+            }
+            "tls" => {
+                if ver == crate::snell::snell_handler::SnellVersion::V6 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "snell: obfs is not supported for version 6",
+                    ));
+                }
+                if ver >= crate::snell::snell_handler::SnellVersion::V4 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!(
+                            "snell: TLS obfs is unsupported for version {}; use ShadowTLS instead",
+                            ver.number()
+                        ),
+                    ));
+                }
+            }
+            other => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("snell: unknown obfs mode: {other}"),
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub(in crate::config) fn validate_client_layer(
     client_proxy_config: &mut ClientProxyConfig,
     named_pems: &HashMap<String, String>,
@@ -153,13 +288,28 @@ pub(in crate::config) fn validate_client_layer(
         }
         ClientProxyConfig::Shadowsocks { config, .. } => config.validate_keys()?,
         ClientProxyConfig::Snell {
-            config: crate::config::types::ShadowsocksConfig::Aead2022 { .. },
+            cipher,
+            password,
+            udp_enabled,
+            version,
+            userkey,
+            reuse,
+            mode,
+            quic_proxy_mode,
+            obfs_mode,
             ..
         } => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "Snell does not support shadowsocks 2022 ciphers",
-            ));
+            validate_snell_client(
+                cipher,
+                password,
+                *udp_enabled,
+                version.as_deref(),
+                userkey.as_deref(),
+                *reuse,
+                mode.as_deref(),
+                *quic_proxy_mode,
+                obfs_mode.as_deref(),
+            )?;
         }
         ClientProxyConfig::Tls(tls_config) => {
             let sni = match &tls_config.sni_hostname {

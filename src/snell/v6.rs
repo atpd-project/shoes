@@ -20,9 +20,8 @@
 //! block and the `⇄` byte interleaving of padding and sealed payload. The
 //! other two modes carry no padding and the reader rejects any.
 //!
-//! A record without payload is a zero chunk (half-close). It surfaces as
-//! v4's zero-chunk error so [`super::protocol::is_zero_chunk`] recognises it;
-//! in `default` mode its padding is skipped.
+//! A record without payload is a zero chunk (half-close). It reads as a clean
+//! EOF, like v4; in `default` mode its padding is skipped.
 //!
 //! Requests are *deferred* ([`V6Conn::defer_request`]) and sent at the head
 //! of the next record, so a session's first payload bytes share a record with
@@ -39,7 +38,7 @@ use rand::Rng;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader, ReadBuf};
 
 use super::aead::{snell_kdf, Aead};
-use super::v4::{increment_nonce, zero_chunk_err};
+use super::v4::increment_nonce;
 use super::v6_shape::{ShapeProfile, ShapeState, RECORD_LEN_MAX, SALT_LEN};
 use crate::async_stream::{
     AsyncFlushMessage, AsyncMessageStream, AsyncPing, AsyncReadMessage, AsyncShutdownMessage,
@@ -122,6 +121,14 @@ impl V6Codec {
             Framing::Shaped(_) => SnellV6Mode::Default,
             Framing::Sealed => SnellV6Mode::Unshaped,
             Framing::Plain => SnellV6Mode::UnsafeRaw,
+        }
+    }
+
+    /// The `default`-mode shape profile; `None` for the other modes.
+    pub fn profile(&self) -> Option<&ShapeProfile> {
+        match &self.0 {
+            Framing::Shaped(profile) => Some(profile),
+            _ => None,
         }
     }
 }
@@ -507,7 +514,7 @@ impl RecvHalf {
                 let seq = self.seq;
                 self.seq = seq.wrapping_add(1);
                 self.state = match (padding_len, payload_len) {
-                    (0, 0) => return Poll::Ready(Err(zero_chunk_err())),
+                    (0, 0) => return Poll::Ready(Ok(false)),
                     (padding_len, 0) => RecvState::SkipPadding(padding_len),
                     (padding_len, payload_len) => RecvState::Body {
                         padding_len,
@@ -521,7 +528,7 @@ impl RecvHalf {
                     return Poll::Ready(Err(truncated()));
                 }
                 self.state = RecvState::Header;
-                return Poll::Ready(Err(zero_chunk_err()));
+                return Poll::Ready(Ok(false));
             }
             RecvState::Body {
                 padding_len,
@@ -662,8 +669,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for V6Conn<S> {
                 .recv
                 .poll_step(&mut this.io, cx, &this.framing, &this.psk))?
             {
-                // Clean EOF between records: the peer closed without a
-                // zero chunk.
+                // Clean EOF between records: a zero chunk or the peer closed.
                 return Poll::Ready(Ok(()));
             }
         }
@@ -760,8 +766,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncWriteMessage for V6Conn<S> {
     ) -> Poll<io::Result<()>> {
         let this = &mut *self;
         ready!(this.poll_send_out(cx))?;
+        // A retry after Pending: this packet is already staged (and maybe sent by a flush).
+        if this.send.owed.take().is_some() {
+            return Poll::Ready(Ok(()));
+        }
         this.stage_packet_frame(buf)?;
+        this.send.owed = Some(0);
         ready!(this.poll_send_out(cx))?;
+        this.send.owed = None;
         Poll::Ready(Ok(()))
     }
 }
@@ -783,7 +795,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncMessageStream for V6Conn<S> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snell::v4::is_zero_chunk;
     use aws_lc_rs::digest::{Context as DigestContext, SHA256};
     use std::fmt::Write as _;
     use std::future::Future;
@@ -862,9 +873,8 @@ mod tests {
         let mut buf = vec![0u8; 8192];
         loop {
             match conn.read(&mut buf).await {
-                Ok(0) => panic!("EOF before zero chunk"),
+                Ok(0) => return got,
                 Ok(n) => got.extend_from_slice(&buf[..n]),
-                Err(e) if is_zero_chunk(&e) => return got,
                 Err(e) => panic!("read failed: {e}"),
             }
         }
@@ -1119,6 +1129,89 @@ mod tests {
             let (_raw, (stream, packet)) = within(async { tokio::join!(feed, read) }).await;
             assert!(stream == pattern(3000, 7, 3), "{mode:?}");
             assert!(packet == pattern(700, 11, 5), "{mode:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn write_message_retry_after_flush_sends_packet_once() {
+        for mode in [SnellV6Mode::Default, SnellV6Mode::Unshaped, SnellV6Mode::UnsafeRaw] {
+            let psk: Arc<[u8]> = Arc::from(b"v6-unit-psk".as_slice());
+            let (a, b) = tokio::io::duplex(64);
+            let mut writer = V6Conn::new(a, Arc::clone(&psk), V6Codec::new(mode, &psk));
+            let mut reader = V6Conn::new(b, Arc::clone(&psk), V6Codec::new(mode, &psk));
+            let packet = pattern(1000, 13, 1);
+
+            let waker = std::task::Waker::noop();
+            let mut cx = Context::from_waker(waker);
+            assert!(Pin::new(&mut writer)
+                .poll_write_message(&mut cx, &packet)
+                .is_pending());
+
+            let reader_task = tokio::spawn(async move {
+                let mut packets = Vec::new();
+                loop {
+                    let mut data = vec![0u8; 0x10000];
+                    let mut read_buf = ReadBuf::new(&mut data);
+                    std::future::poll_fn(|cx| {
+                        Pin::new(&mut reader).poll_read_message(cx, &mut read_buf)
+                    })
+                    .await
+                    .unwrap();
+                    if read_buf.filled().is_empty() {
+                        return packets;
+                    }
+                    packets.push(read_buf.filled().to_vec());
+                }
+            });
+
+            writer.flush().await.unwrap();
+            assert!(matches!(
+                Pin::new(&mut writer).poll_write_message(&mut cx, &packet),
+                Poll::Ready(Ok(()))
+            ));
+            // The next stream write must not report a stale count.
+            writer.write_all(b"tail").await.unwrap();
+            writer.shutdown().await.unwrap();
+
+            let packets = reader_task.await.unwrap();
+            assert!(packets == vec![packet, b"tail".to_vec()], "{mode:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn first_encoded_record_matches_go_golden() {
+        use super::super::v6_golden_data::*;
+
+        for golden in GOLDEN_CASES {
+            let codec = V6Codec::new(SnellV6Mode::Default, golden.psk_bytes);
+            let mut send = SendHalf::with_salt(golden.psk_bytes, &codec.0, FIXED_SALT);
+            send.push_stream(&codec.0, &FIXED_REQUEST, 1_700_000_000).unwrap();
+            assert_eq!(
+                to_hex(&send.out),
+                golden.first_encoded_record_hex,
+                "first encoded record mismatch for {}",
+                golden.psk
+            );
+
+            let (mut raw, b) = tokio::io::duplex(1 << 16);
+            let psk: Arc<[u8]> = Arc::from(golden.psk_bytes);
+            let mut conn = V6Conn::new(b, Arc::clone(&psk), codec);
+            let wire = send.out.clone();
+            let feed = async {
+                raw.write_all(&wire).await.unwrap();
+            };
+            let read = async {
+                let mut buf = vec![0u8; FIXED_REQUEST.len()];
+                conn.read_exact(&mut buf).await.unwrap();
+                buf
+            };
+            let (_, decoded) = tokio::join!(feed, read);
+            assert_eq!(
+                decoded,
+                FIXED_REQUEST,
+                "decoded request mismatch for {}",
+                golden.psk
+            );
         }
     }
 }
