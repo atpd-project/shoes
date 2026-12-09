@@ -476,6 +476,12 @@ fn create_handler(
                 "NaiveProxy must be used inside a TLS or Reality protocol",
             ));
         }
+        ResolvedServerProxyConfig::Masque(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "MASQUE requires QUIC or TLS transport",
+            ));
+        }
         unknown_config => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
@@ -537,6 +543,11 @@ fn create_inner_protocol(
             udp_enabled,
             padding_enabled: padding,
         }));
+    }
+    if let ResolvedServerProxyConfig::Masque(config) = protocol {
+        return Ok(InnerProtocol::Masque(Arc::new(
+            crate::masque::MasqueServer::new(config, selector.clone(), resolver.clone())?,
+        )));
     }
     if vision {
         return Ok(InnerProtocol::VisionVless(create_vision_vless_config(
@@ -600,6 +611,10 @@ fn create_tls_server_target(
         naive_alpn
     } else if let ResolvedServerProxyConfig::Xhttp(config) = &protocol {
         config.tls_alpn(&alpn_protocols)?
+    } else if matches!(protocol, ResolvedServerProxyConfig::Masque(_))
+        && alpn_protocols.is_unspecified()
+    {
+        vec!["h2".to_string()]
     } else {
         alpn_protocols.into_vec()
     };
@@ -1170,6 +1185,11 @@ mod tests {
                 json!({"type": "naive", "users": [{"username": "user", "password": "do-not-log"}]}),
                 ErrorKind::InvalidInput,
                 "NaiveProxy must be used inside a TLS or Reality protocol",
+            ),
+            (
+                json!({"type": "masque", "users": [{"username": "user", "password": "do-not-log"}]}),
+                ErrorKind::InvalidInput,
+                "MASQUE requires QUIC or TLS transport",
             ),
             (
                 json!({"type": "tls", "default_tls_target": {"cert": "unused", "key": "unused", "vision": true, "protocol": {"type": "trojan", "password": "do-not-log"}}}),

@@ -22,6 +22,7 @@ mod tendns;
 pub(crate) use tendns::PrivateDns;
 pub use tendns::{DnsGroups, TendnsSettings};
 pub mod groups;
+pub mod masque;
 pub mod ntp;
 pub mod path_permissions;
 pub mod quic_client;
@@ -50,6 +51,7 @@ pub use groups::{
     ClientConfigGroup, ClientGroupMember, Config, GroupType, NamedPem, PemSource, RuleSourceGroup,
     UrlTestConfig,
 };
+pub use masque::{MasqueServerConfig, MasqueUserConfig};
 pub use ntp::NtpConfig;
 pub use path_permissions::PathPermissions;
 pub use rules::{ClientChain, ClientChainHop, RuleActionConfig, RuleConfig};

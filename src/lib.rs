@@ -64,6 +64,7 @@ mod http_handler;
 mod httpupgrade;
 mod hysteria2;
 mod listener_tasks;
+mod masque;
 mod mixed_handler;
 mod naiveproxy;
 mod network_tasks;

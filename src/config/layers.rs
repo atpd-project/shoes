@@ -73,7 +73,8 @@ macro_rules! server_view {
                 | Self::Hysteria2{..}
                 | Self::TuicV5{..}
                 | Self::Mixed{..}
-                | Self::Naiveproxy{..} => {}
+                | Self::Naiveproxy{..}
+                | Self::Masque(_) => {}
             }
             layers.sort_unstable_by_key(Layer::order);
             layers

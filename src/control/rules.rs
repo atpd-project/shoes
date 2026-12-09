@@ -170,6 +170,8 @@ pub fn inbound_type(protocol: &ResolvedServerProxyConfig) -> &'static str {
         ResolvedServerProxyConfig::TuicV5 { .. } => "Tuic",
         ResolvedServerProxyConfig::Mixed { .. } => "Mixed",
         ResolvedServerProxyConfig::Naiveproxy { .. } => "NaiveProxy",
+        ResolvedServerProxyConfig::Masque(_) => "MASQUE",
+        ResolvedServerProxyConfig::Grpc { .. } => "gRPC",
     }
 }
 

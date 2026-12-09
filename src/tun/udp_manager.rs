@@ -120,6 +120,8 @@ pub struct TunUdpManager {
     total_setup: SetupBudget,
     #[cfg(test)]
     setup_gate: Option<SetupGate>,
+    /// Source IPs whose sessions must be dropped (their owner went away).
+    evict_sources: Option<mpsc::UnboundedReceiver<std::net::IpAddr>>,
 }
 
 struct QueuedPacket {
@@ -195,7 +197,17 @@ impl TunUdpManager {
             #[cfg(test)]
             setup_gate: None,
             compact_payloads: limits.max_udp_queued_bytes.is_some(),
+            evict_sources: None,
         }
+    }
+
+    /// Drops every session whose local address uses an IP received on `rx`.
+    pub(crate) fn with_source_eviction(
+        mut self,
+        rx: mpsc::UnboundedReceiver<std::net::IpAddr>,
+    ) -> Self {
+        self.evict_sources = Some(rx);
+        self
     }
 
     /// Run the UDP manager until shutdown.
@@ -228,6 +240,8 @@ impl TunUdpManager {
                 packet = self.reader.next() => {
                     match packet {
                         Some((payload, local_addr, remote_addr)) => {
+                            // Drain pending source evictions before routing so a reused IP never hits a stale session.
+                            self.drain_pending_evictions();
                             debug!(
                                 "[TunUdpManager] Packet: {} -> {} ({} bytes)",
                                 local_addr, remote_addr, payload.len()
@@ -242,6 +256,15 @@ impl TunUdpManager {
                     }
                 }
 
+                Some(ip) = async {
+                    match self.evict_sources.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    self.evict_source_ip(ip);
+                }
+
                 // Periodic cleanup
                 _ = cleanup_interval.tick() => {
                     self.cleanup_sessions();
@@ -251,6 +274,28 @@ impl TunUdpManager {
 
         debug!("[TunUdpManager] Stopping");
         Ok(())
+    }
+
+    fn evict_source_ip(&mut self, ip: std::net::IpAddr) {
+        let evicted: Vec<SocketAddr> = self
+            .sessions
+            .iter()
+            .filter(|(addr, _)| addr.ip() == ip)
+            .map(|(addr, _)| *addr)
+            .collect();
+        for addr in evicted {
+            self.sessions.pop(&addr);
+        }
+    }
+
+    fn drain_pending_evictions(&mut self) {
+        while let Some(ip) = self
+            .evict_sources
+            .as_mut()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.evict_source_ip(ip);
+        }
     }
 
     /// Handle an incoming UDP packet from the TUN.

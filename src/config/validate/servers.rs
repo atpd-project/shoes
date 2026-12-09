@@ -92,6 +92,25 @@ pub(super) fn resolve_server_config(
             "QUIC XHTTP ALPN must be h3",
         ));
     }
+    if matches!(server_config.protocol, ServerProxyConfig::Masque(_))
+        && server_config.transport == Transport::Quic
+        && server_config.quic_settings.as_ref().is_some_and(|quic| {
+            !quic.alpn_protocols.is_unspecified()
+                && quic.alpn_protocols.clone().into_vec() != ["h3"]
+        })
+    {
+        return Err(crate::config::types::masque::invalid(
+            "QUIC MASQUE ALPN must be h3",
+        ));
+    }
+    if server_config.transport == Transport::Quic
+        && !matches!(server_config.protocol, ServerProxyConfig::Masque(_))
+        && server_contains_masque(&server_config.protocol)
+    {
+        return Err(crate::config::types::masque::invalid(
+            "QUIC MASQUE must be a top-level protocol",
+        ));
+    }
     if server_config.transport == Transport::Udp {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
@@ -128,9 +147,20 @@ pub(super) fn resolve_server_config(
             Some(ServerQuicConfig {
                 ref mut client_fingerprints,
                 ref mut num_endpoints,
+                ref client_ca_certs,
                 ..
             }) => {
                 normalize_fingerprints(client_fingerprints, "Client")?;
+
+                if let ServerProxyConfig::Masque(masque) = &server_config.protocol
+                    && masque.users.is_empty()
+                    && client_ca_certs.is_empty()
+                    && client_fingerprints.is_empty()
+                {
+                    return Err(crate::config::types::masque::invalid(
+                        "MASQUE requires at least one user or TLS client certificate authentication",
+                    ));
+                }
 
                 if *num_endpoints == 0 {
                     *num_endpoints = get_num_threads();
@@ -418,6 +448,14 @@ pub(super) fn validate_server_auth(protocol: &ServerProxyConfig) -> std::io::Res
     Ok(())
 }
 
+fn server_contains_masque(protocol: &ServerProxyConfig) -> bool {
+    matches!(protocol, ServerProxyConfig::Masque(_))
+        || protocol
+            .layers()
+            .into_iter()
+            .any(|layer| server_contains_masque(layer.split().1))
+}
+
 fn validate_server_proxy_scalars(
     server_proxy_config: &mut ServerProxyConfig,
     context: ServerProtocolContext,
@@ -441,6 +479,19 @@ fn validate_server_proxy_scalars(
             ));
         }
         ServerProxyConfig::Xhttp(config) => {
+            config.validate()?;
+        }
+        ServerProxyConfig::Masque(_)
+            if !matches!(
+                context,
+                ServerProtocolContext::Quic | ServerProtocolContext::Tls
+            ) =>
+        {
+            return Err(crate::config::types::masque::invalid(
+                "MASQUE requires QUIC or TLS transport",
+            ));
+        }
+        ServerProxyConfig::Masque(config) => {
             config.validate()?;
         }
         ServerProxyConfig::Anytls {
@@ -684,6 +735,11 @@ pub(super) fn resolve_server_proxy_config(
             }
             let mut reality = HashMap::with_capacity(reality_targets.len());
             for (name, config) in reality_targets {
+                if matches!(config.protocol, ServerProxyConfig::Masque(_)) {
+                    return Err(crate::config::types::masque::invalid(
+                        "MASQUE is not supported with REALITY",
+                    ));
+                }
                 validate_server_vision(config.vision, &config.protocol)?;
                 if tls_targets.contains_key(&name) {
                     return Err(std::io::Error::new(
@@ -906,6 +962,7 @@ pub(super) fn resolve_server_proxy_config(
             fallback,
             udp_enabled,
         },
+        ServerProxyConfig::Masque(config) => ResolvedServerProxyConfig::Masque(config),
     })
 }
 
@@ -923,6 +980,26 @@ pub(super) fn resolve_tls_server(
         config.certificate_binding.as_ref(),
     )?;
     normalize_fingerprints(&mut config.client_fingerprints, "Client")?;
+    if let ServerProxyConfig::Masque(masque) = &config.protocol {
+        if !config.alpn_protocols.is_unspecified()
+            && !config
+                .alpn_protocols
+                .iter()
+                .any(|protocol| protocol == "h2")
+        {
+            return Err(crate::config::types::masque::invalid(
+                "MASQUE TLS ALPN must include h2",
+            ));
+        }
+        if masque.users.is_empty()
+            && config.client_ca_certs.is_empty()
+            && config.client_fingerprints.is_empty()
+        {
+            return Err(crate::config::types::masque::invalid(
+                "MASQUE requires at least one user or TLS client certificate authentication",
+            ));
+        }
+    }
     let protocol = resolve_server_proxy_config(config.protocol, scope, ServerProtocolContext::Tls)?;
     let override_rules = resolve_rules(config.override_rules, scope)?;
     Ok(ResolvedTlsServerConfig {
