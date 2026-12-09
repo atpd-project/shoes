@@ -2,7 +2,7 @@ use std::{fmt, io};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(PartialEq, Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct Secret(
     #[serde(deserialize_with = "crate::option_util::deserialize_credential")] pub String,
