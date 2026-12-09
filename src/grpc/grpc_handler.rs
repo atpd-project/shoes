@@ -14,7 +14,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use crate::address::ResolvedLocation;
 use crate::async_stream::{AsyncMessageStream, AsyncPing, AsyncStream};
 use crate::resolver::Resolver;
-use crate::tcp::tcp_handler::{TcpClientHandler, TcpClientSetupResult, TcpServerHandler, TcpServerSetupResult};
+use crate::tcp::tcp_handler::{
+    TcpClientHandler, TcpClientSetupResult, TcpServerHandler, TcpServerSetupResult,
+};
 
 const DEFAULT_SERVICE_NAME: &str = "GunService";
 const MAX_FRAME_SIZE: u32 = 16 * 1024;
@@ -38,20 +40,39 @@ fn varint_len(mut val: usize) -> usize {
     len
 }
 
-fn decode_varint(buf: &[u8]) -> Option<(usize, usize)> {
+fn decode_varint(buf: &[u8]) -> io::Result<Option<(usize, usize)>> {
     let mut result = 0usize;
-    let mut shift = 0;
+    let mut shift = 0u32;
     for (i, &b) in buf.iter().enumerate() {
-        if i >= 10 {
-            return None;
+        let bits = (b & 0x7f) as usize;
+        if shift >= usize::BITS || (bits != 0 && (bits << shift) >> shift != bits) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "gRPC protobuf varint overflow",
+            ));
         }
-        result |= ((b & 0x7f) as usize) << shift;
+        result |= bits << shift;
         if b & 0x80 == 0 {
-            return Some((result, i + 1));
+            return Ok(Some((result, i + 1)));
         }
         shift += 7;
+        if shift >= usize::BITS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "gRPC protobuf varint overflow",
+            ));
+        }
     }
-    None
+    Ok(None)
+}
+
+fn request_host<T>(request: &Request<T>) -> Option<&str> {
+    request.uri().authority().map(|a| a.as_str()).or_else(|| {
+        request
+            .headers()
+            .get(http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+    })
 }
 
 /// A stream carrying raw bidirectional payload framed using gRPC Gun format (Protobuf Hunk)
@@ -219,8 +240,17 @@ impl AsyncRead for GunStream {
             }
 
             if this.read_buf[0] != 0 {
-                return Poll::Ready(Err(io::Error::other("compressed gRPC frames not supported")));
+                return Poll::Ready(Err(io::Error::other(
+                    "compressed gRPC frames not supported",
+                )));
             }
+
+            let grpc_len = u32::from_be_bytes([
+                this.read_buf[1],
+                this.read_buf[2],
+                this.read_buf[3],
+                this.read_buf[4],
+            ]) as usize;
 
             if this.read_buf[5] != 0x0A {
                 return Poll::Ready(Err(io::Error::other(format!(
@@ -231,28 +261,38 @@ impl AsyncRead for GunStream {
 
             let varint_slice = &this.read_buf[6..];
             match decode_varint(varint_slice) {
-                Some((payload_len, varint_bytes)) => {
+                Ok(Some((payload_len, varint_bytes))) => {
+                    let expected_grpc_len = 1usize
+                        .checked_add(varint_bytes)
+                        .and_then(|v| v.checked_add(payload_len));
+                    if expected_grpc_len != Some(grpc_len) {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!(
+                                "gRPC frame length mismatch: header={grpc_len}, protobuf={expected_grpc_len:?}"
+                            ),
+                        )));
+                    }
                     let header_len = 6 + varint_bytes;
                     this.read_buf.advance(header_len);
                     let _ = recv.flow_control().release_capacity(header_len);
                     this.remaining_in_hunk = payload_len;
                     continue;
                 }
-                None => {
-                    match Pin::new(&mut *recv).poll_data(cx) {
-                        Poll::Ready(Some(Ok(data))) => {
-                            this.read_buf.extend_from_slice(&data);
-                            continue;
-                        }
-                        Poll::Ready(Some(Err(e))) => {
-                            return Poll::Ready(Err(io::Error::other(e)));
-                        }
-                        Poll::Ready(None) => {
-                            return Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into()));
-                        }
-                        Poll::Pending => return Poll::Pending,
+                Ok(None) => match Pin::new(&mut *recv).poll_data(cx) {
+                    Poll::Ready(Some(Ok(data))) => {
+                        this.read_buf.extend_from_slice(&data);
+                        continue;
                     }
-                }
+                    Poll::Ready(Some(Err(e))) => {
+                        return Poll::Ready(Err(io::Error::other(e)));
+                    }
+                    Poll::Ready(None) => {
+                        return Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into()));
+                    }
+                    Poll::Pending => return Poll::Pending,
+                },
+                Err(e) => return Poll::Ready(Err(e)),
             }
         }
     }
@@ -463,8 +503,7 @@ impl TcpClientHandler for GrpcTcpClientHandler {
             .send_request(request, false)
             .map_err(io::Error::other)?;
 
-        let gun_stream =
-            GunStream::new_client(send_stream, response_future, peer_addr, local_addr);
+        let gun_stream = GunStream::new_client(send_stream, response_future, peer_addr, local_addr);
 
         self.inner_client_handler
             .setup_client_tcp_stream(Box::new(gun_stream), remote_location)
@@ -524,8 +563,7 @@ impl TcpClientHandler for GrpcTcpClientHandler {
             .send_request(request, false)
             .map_err(io::Error::other)?;
 
-        let gun_stream =
-            GunStream::new_client(send_stream, response_future, peer_addr, local_addr);
+        let gun_stream = GunStream::new_client(send_stream, response_future, peer_addr, local_addr);
 
         self.inner_client_handler
             .setup_client_udp_bidirectional(Box::new(gun_stream), target)
@@ -570,16 +608,23 @@ impl TcpServerHandler for GrpcTcpServerHandler {
             .await
             .map_err(io::Error::other)?;
 
-        let targets: Vec<Arc<dyn TcpServerHandler>> = self
+        let targets: Vec<Arc<dyn TcpServerHandler>> =
+            self.targets.iter().map(|t| t.handler.clone()).collect();
+        let target_configs: Vec<(
+            Option<String>,
+            Option<String>,
+            Option<HashMap<String, String>>,
+        )> = self
             .targets
             .iter()
-            .map(|t| t.handler.clone())
+            .map(|t| {
+                (
+                    t.service_name.clone(),
+                    t.host.clone(),
+                    t.matching_headers.clone(),
+                )
+            })
             .collect();
-        let target_configs: Vec<(Option<String>, Option<String>, Option<HashMap<String, String>>)> =
-            self.targets
-                .iter()
-                .map(|t| (t.service_name.clone(), t.host.clone(), t.matching_headers.clone()))
-                .collect();
         let resolver = self.resolver.clone();
 
         Ok(TcpServerSetupResult::Session(Box::pin(async move {
@@ -642,21 +687,19 @@ impl TcpServerHandler for GrpcTcpServerHandler {
                         }
                     }
 
-                    if let Some(host) = expected_host {
-                        let req_host = request
-                            .headers()
-                            .get(":authority")
-                            .or_else(|| request.headers().get("host"))
-                            .and_then(|v| v.to_str().ok());
-                        if req_host != Some(host.as_str()) {
-                            continue;
-                        }
+                    if let Some(host) = expected_host
+                        && request_host(&request) != Some(host.as_str())
+                    {
+                        continue;
                     }
 
                     if let Some(headers) = expected_headers {
                         let mut ok = true;
                         for (k, v) in headers {
-                            if request.headers().get(k.as_str()).and_then(|val| val.to_str().ok())
+                            if request
+                                .headers()
+                                .get(k.as_str())
+                                .and_then(|val| val.to_str().ok())
                                 != Some(v.as_str())
                             {
                                 ok = false;
@@ -679,12 +722,15 @@ impl TcpServerHandler for GrpcTcpServerHandler {
                     continue;
                 };
 
+                let Some(permit) = crate::resources::try_stream() else {
+                    respond.send_reset(h2::Reason::REFUSED_STREAM);
+                    continue;
+                };
+
                 let mut res = Response::new(());
                 *res.status_mut() = StatusCode::OK;
-                res.headers_mut().insert(
-                    "content-type",
-                    HeaderValue::from_static("application/grpc"),
-                );
+                res.headers_mut()
+                    .insert("content-type", HeaderValue::from_static("application/grpc"));
                 res.headers_mut()
                     .insert("te", HeaderValue::from_static("trailers"));
 
@@ -700,12 +746,6 @@ impl TcpServerHandler for GrpcTcpServerHandler {
                     GunStream::new_server(send_stream, request.into_body(), peer_addr, local_addr);
                 let target_handler = targets[target_idx].clone();
                 let resolver = resolver.clone();
-
-                let permit = crate::resources::try_stream().unwrap_or_else(|| {
-                    Arc::new(crate::resources::Budget::new(None))
-                        .acquire(1)
-                        .unwrap()
-                });
 
                 tasks.spawn(async move {
                     if let Err(e) = crate::tcp::tcp_server::process_stream_with_permit(
@@ -736,10 +776,39 @@ mod tests {
             let mut buf = BytesMut::new();
             encode_varint(val, &mut buf);
             assert_eq!(buf.len(), varint_len(val));
-            let (decoded, consumed) = decode_varint(&buf).unwrap();
+            let (decoded, consumed) = decode_varint(&buf).unwrap().unwrap();
             assert_eq!(decoded, val);
             assert_eq!(consumed, buf.len());
         }
+    }
+
+    #[test]
+    fn test_decode_varint_rejects_overflow_and_overlong() {
+        assert_eq!(decode_varint(&[0x80]).unwrap(), None);
+        let overlong = [0x80u8; 10];
+        let err = decode_varint(&overlong).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let overflow_top_byte = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+        let err = decode_varint(&overflow_top_byte).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn test_request_host_prefers_uri_authority() {
+        let req_authority = Request::builder()
+            .method(Method::POST)
+            .uri("https://grpc.example.com/TunService/Tun")
+            .body(())
+            .unwrap();
+        assert_eq!(request_host(&req_authority), Some("grpc.example.com"));
+
+        let req_host_header = Request::builder()
+            .method(Method::POST)
+            .uri("/TunService/Tun")
+            .header(http::header::HOST, "fallback.example.com")
+            .body(())
+            .unwrap();
+        assert_eq!(request_host(&req_host_header), Some("fallback.example.com"));
     }
 
     #[tokio::test]
