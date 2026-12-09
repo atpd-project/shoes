@@ -352,6 +352,8 @@ pub enum ClientProxyConfig {
     },
     #[serde(alias = "ws")]
     Websocket(WebsocketClientConfig),
+    #[serde(alias = "http-upgrade", alias = "http_upgrade")]
+    HttpUpgrade(HttpUpgradeClientConfig),
     #[serde(alias = "splithttp")]
     Xhttp(Box<super::xhttp::XhttpClientConfig>),
     #[serde(alias = "noop")]
@@ -447,6 +449,7 @@ impl ClientProxyConfig {
             ClientProxyConfig::ShadowTls { .. } => "ShadowTLS",
             ClientProxyConfig::Vmess { .. } => "VMess",
             ClientProxyConfig::Websocket(..) => "WebSocket",
+            ClientProxyConfig::HttpUpgrade(..) => "HTTPUpgrade",
             ClientProxyConfig::Xhttp(..) => "XHTTP",
             ClientProxyConfig::PortForward {} => "PortForward",
             ClientProxyConfig::Anytls { .. } => "AnyTLS",
@@ -552,6 +555,20 @@ fn serialize_headers<S: serde::Serializer>(
 
 pub type WebsocketClientConfig = WebsocketClientRecord<ClientProxyConfig>;
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HttpUpgradeClientRecord<P> {
+    #[serde(alias = "path", default, skip_serializing_if = "Option::is_none")]
+    pub matching_path: Option<String>,
+    #[serde(alias = "headers", default, skip_serializing_if = "Option::is_none")]
+    pub matching_headers: Option<HashMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    pub protocol: Box<P>,
+}
+
+pub type HttpUpgradeClientConfig = HttpUpgradeClientRecord<ClientProxyConfig>;
+
 #[derive(Clone, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ResolvedClientProxyConfig {
@@ -644,6 +661,8 @@ pub enum ResolvedClientProxyConfig {
         h2mux: Option<H2MuxConfig>,
     },
     Websocket(crate::config::resolved::ResolvedWebsocketClientConfig),
+    #[serde(alias = "http-upgrade", alias = "http_upgrade")]
+    HttpUpgrade(crate::config::resolved::ResolvedHttpUpgradeClientConfig),
     Xhttp(Box<crate::config::resolved::ResolvedXhttpClientConfig>),
     PortForward,
     Anytls {
@@ -708,6 +727,7 @@ impl ResolvedClientProxyConfig {
             ResolvedClientProxyConfig::ShadowTls { .. } => "ShadowTLS",
             ResolvedClientProxyConfig::Vmess { .. } => "VMess",
             ResolvedClientProxyConfig::Websocket(..) => "WebSocket",
+            ResolvedClientProxyConfig::HttpUpgrade(..) => "HTTPUpgrade",
             ResolvedClientProxyConfig::Xhttp(..) => "XHTTP",
             ResolvedClientProxyConfig::PortForward => "PortForward",
             ResolvedClientProxyConfig::Anytls { .. } => "AnyTLS",
@@ -953,5 +973,20 @@ protocol:
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_httpupgrade_client_config() {
+        let yaml = r#"
+type: httpupgrade
+path: "/tunnel"
+headers:
+  Host: example.com
+protocol:
+  type: direct
+"#;
+        let result: Result<ClientProxyConfig, _> = serde_yaml::from_str(yaml);
+        assert!(result.is_ok());
+        assert!(matches!(result.unwrap(), ClientProxyConfig::HttpUpgrade(_)));
     }
 }

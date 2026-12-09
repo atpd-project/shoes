@@ -121,6 +121,13 @@ impl Builder {
                     inbound,
                     &format!("{scope}/websocket/{i}"),
                 ),
+                Layer::HttpUpgrade(i, t) => self.project_target(
+                    &mut t.override_rules,
+                    &mut t.protocol,
+                    inherited,
+                    inbound,
+                    &format!("{scope}/httpupgrade/{i}"),
+                ),
                 Layer::Wrapper(label, p) => {
                     let path = format!("{scope}/{label}");
                     if label == "xhttp" {
@@ -147,6 +154,7 @@ pub fn inbound_type(protocol: &ResolvedServerProxyConfig) -> &'static str {
         ResolvedServerProxyConfig::Wireguard(_) => "WireGuard",
         ResolvedServerProxyConfig::Tls { .. } => "TLS",
         ResolvedServerProxyConfig::Websocket { .. } => "WebSocket",
+        ResolvedServerProxyConfig::HttpUpgrade { .. } => "HTTPUpgrade",
         ResolvedServerProxyConfig::SudokuMask(config) => inbound_type(&config.protocol),
         ResolvedServerProxyConfig::Xhttp(_) => "XHTTP",
         // Port forwarding uses mihomo's tunnel metadata type.

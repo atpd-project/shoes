@@ -132,6 +132,7 @@ fn protocol(ranges: &[IpNetwork], config: &ResolvedServerProxyConfig) -> io::Res
         let (inner, overrides) = match layer {
             Layer::Tls(_, t) => (&t.protocol, &t.override_rules),
             Layer::Websocket(_, t) => (&t.protocol, &t.override_rules),
+            Layer::HttpUpgrade(_, t) => (&t.protocol, &t.override_rules),
             Layer::Shadow(_, t) => {
                 if let ResolvedShadowTlsServerHandshakeConfig::Remote(h) = &t.handshake {
                     target(ranges, &h.address, "ShadowTLS handshake destination")?;

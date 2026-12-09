@@ -194,6 +194,13 @@ pub(in crate::config) fn validate_client_layer(
             )?;
         }
 
+        ClientProxyConfig::HttpUpgrade(config) => {
+            crate::httpupgrade::validate_client_config(
+                config.matching_path.as_deref(),
+                config.matching_headers.as_ref(),
+            )?;
+        }
+
         ClientProxyConfig::Anytls {
             padding_scheme: Some(lines),
             ..

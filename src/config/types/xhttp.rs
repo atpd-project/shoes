@@ -1073,6 +1073,7 @@ pub(crate) fn validate_server_transport(
                 &t.protocol
             }
             Layer::Websocket(_, t) => &t.protocol,
+            Layer::HttpUpgrade(_, t) => &t.protocol,
             Layer::Wrapper(_, p) => p,
         };
         validate_server_transport(inner, transport)?;

@@ -60,6 +60,7 @@ mod file_watcher;
 mod h2mux;
 mod http2;
 mod http_handler;
+mod httpupgrade;
 mod hysteria2;
 mod listener_tasks;
 mod mixed_handler;

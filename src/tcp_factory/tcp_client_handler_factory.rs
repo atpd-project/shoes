@@ -8,8 +8,9 @@ use crate::address::NetLocation;
 use crate::anytls::{AnyTlsClientHandler, PaddingFactory};
 use crate::client_proxy_selector::{ClientProxySelector, ConnectAction, ConnectRule};
 use crate::config::{
-    Compiled, H2MuxConfig, HttpVersion, ResolvedClientProxyConfig, ResolvedRuleActionConfig,
-    ResolvedRuleConfig, ResolvedTlsClientConfig, ResolvedWebsocketClientConfig, ShadowsocksConfig,
+    Compiled, H2MuxConfig, HttpVersion, ResolvedClientProxyConfig,
+    ResolvedHttpUpgradeClientConfig, ResolvedRuleActionConfig, ResolvedRuleConfig,
+    ResolvedTlsClientConfig, ResolvedWebsocketClientConfig, ShadowsocksConfig,
 };
 use crate::h2mux::H2MuxClientHandler;
 use crate::http_handler::HttpTcpClientHandler;
@@ -212,6 +213,9 @@ pub(crate) fn create_with_hop_context(
             with_h2mux(handler, h2mux)
         }
         ResolvedClientProxyConfig::Websocket(config) => create_websocket_handler(config, context),
+        ResolvedClientProxyConfig::HttpUpgrade(config) => {
+            create_httpupgrade_handler(config, context)
+        }
         ResolvedClientProxyConfig::PortForward => Ok(Box::new(PortForwardClientHandler)),
         ResolvedClientProxyConfig::Anytls {
             password,
@@ -566,6 +570,46 @@ fn create_anytls_handler(
             min_idle_session,
             disable_reuse,
         },
+    )))
+}
+
+fn create_httpupgrade_handler(
+    httpupgrade_config: ResolvedHttpUpgradeClientConfig,
+    context: HopContext<'_>,
+) -> std::io::Result<Box<dyn TcpClientHandler>> {
+    crate::httpupgrade::validate_client_config(
+        httpupgrade_config.matching_path.as_deref(),
+        httpupgrade_config.matching_headers.as_ref(),
+    )?;
+    let authority = crate::http2::client::format_authority(context.hop_location);
+    let ResolvedHttpUpgradeClientConfig {
+        matching_path,
+        matching_headers,
+        host,
+        protocol,
+    } = httpupgrade_config;
+
+    let mut matching_headers =
+        matching_headers.map(|h| h.into_iter().collect::<rustc_hash::FxHashMap<_, _>>());
+    if let Some(host) = host {
+        matching_headers
+            .get_or_insert_with(Default::default)
+            .entry("Host".to_string())
+            .or_insert(host);
+    }
+
+    let handler = create_with_hop_context(
+        *protocol,
+        context.hop_location,
+        None,
+        context.resolver,
+    )?;
+
+    Ok(Box::new(crate::httpupgrade::HttpUpgradeTcpClientHandler::new(
+        authority,
+        matching_path,
+        matching_headers,
+        handler,
     )))
 }
 
