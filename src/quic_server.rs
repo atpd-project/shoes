@@ -294,6 +294,7 @@ pub async fn start_quic_servers(
         }
         ResolvedServerProxyConfig::Hysteria2 {
             password,
+            obfs,
             udp_enabled,
         } => {
             // TODO: hash password instead of passing directly
@@ -306,11 +307,14 @@ pub async fn start_quic_servers(
                 let result = crate::hysteria2_server::start_hysteria2_server(
                     bind_address,
                     quic_server_config,
-                    hysteria2_password.clone(),
+                    crate::hysteria2_server::Hysteria2ServerOptions {
+                        password: hysteria2_password.clone(),
+                        obfs: obfs.clone(),
+                        udp_enabled,
+                    },
                     client_proxy_selector,
                     resolver,
                     num_endpoints,
-                    udp_enabled,
                 )
                 .await;
                 collect_started_listeners(&mut handles, result).await?;
@@ -523,6 +527,7 @@ mod tests {
     async fn partial_hysteria2_startup_releases_earlier_listeners() {
         assert_partial_startup_cleanup(ResolvedServerProxyConfig::Hysteria2 {
             password: "password".into(),
+            obfs: None,
             udp_enabled: true,
         })
         .await;

@@ -542,9 +542,10 @@ pub(crate) fn create_with_hop_context(
             username,
             password,
             padding,
-        } => Box::new(NaiveProxyTcpClientHandler::new(
-            &username, &password, padding,
-        )),
+            udp_enabled,
+        } => Box::new(
+            NaiveProxyTcpClientHandler::new(&username, &password, padding).with_udp(udp_enabled),
+        ),
     })
 }
 

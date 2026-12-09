@@ -175,7 +175,10 @@ impl Inline for ResolvedServerProxyConfig {
                 targets: Box::new(one(*targets, ResolvedHttpUpgradeServerConfig::inline)),
             },
             ServerProxyConfig::Grpc { targets } => Self::Grpc {
-                targets: Box::new(one(*targets, crate::config::resolved::ResolvedGrpcServerConfig::inline)),
+                targets: Box::new(one(
+                    *targets,
+                    crate::config::resolved::ResolvedGrpcServerConfig::inline,
+                )),
             },
             ServerProxyConfig::Http { username, password } => Self::Http { username, password },
             ServerProxyConfig::Socks {
@@ -262,9 +265,11 @@ impl Inline for ResolvedServerProxyConfig {
             ServerProxyConfig::PortForward { targets } => Self::PortForward { targets },
             ServerProxyConfig::Hysteria2 {
                 password,
+                obfs,
                 udp_enabled,
             } => Self::Hysteria2 {
                 password,
+                obfs,
                 udp_enabled,
             },
             ServerProxyConfig::TuicV5 {

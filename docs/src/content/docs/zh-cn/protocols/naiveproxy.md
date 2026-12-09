@@ -34,6 +34,7 @@ protocol:
   username: string             # Basic Auth username
   password: string             # Basic Auth password
   padding: true                # Default: true (enables padding protocol)
+  udp_enabled: true            # Default: true (enables UDP over TCP)
 ```
 
 NaiveProxy 保留其自己的 HTTP/2 客户端传输策略，独立于标准 HTTP 代理上的 `http_version: h2`：256 KiB 流和连接接收窗口、H2 库的 16 MiB 响应标头解码限制，并且无定期 HTTP/2 PING 看门狗。对等流限制和超时仍然适用。特别是，Caddy v2.11.7 默认设置一分钟的 request-body 空闲超时，这可以结束安静的 CONNECT 隧道；连接级 PING 不会重置该超时。

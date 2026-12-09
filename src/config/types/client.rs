@@ -748,6 +748,9 @@ pub enum ClientProxyConfig {
         /// Enable padding protocol (default: true)
         #[serde(default = "default_true", skip_serializing_if = "is_true")]
         padding: bool,
+        /// Enable UDP-over-TCP (UoT) support (default: true)
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        udp_enabled: bool,
     },
 }
 
@@ -1003,6 +1006,8 @@ pub enum ResolvedClientProxyConfig {
         password: String,
         #[serde(skip_serializing_if = "is_true")]
         padding: bool,
+        #[serde(skip_serializing_if = "is_true")]
+        udp_enabled: bool,
     },
 }
 
@@ -1195,5 +1200,32 @@ protocol:
         let result: Result<ClientProxyConfig, _> = serde_yaml::from_str(yaml);
         assert!(result.is_ok());
         assert!(matches!(result.unwrap(), ClientProxyConfig::HttpUpgrade(_)));
+    }
+
+    #[test]
+    fn test_naiveproxy_client_config_udp_enabled_defaults_and_override() {
+        let default_cfg: ClientProxyConfig =
+            serde_yaml::from_str("type: naiveproxy\nusername: user\npassword: pass").unwrap();
+        assert!(matches!(
+            default_cfg,
+            ClientProxyConfig::Naiveproxy {
+                padding: true,
+                udp_enabled: true,
+                ..
+            }
+        ));
+
+        let disabled_cfg: ClientProxyConfig = serde_yaml::from_str(
+            "type: naive\nusername: user\npassword: pass\npadding: false\nudp_enabled: false",
+        )
+        .unwrap();
+        assert!(matches!(
+            disabled_cfg,
+            ClientProxyConfig::Naiveproxy {
+                padding: false,
+                udp_enabled: false,
+                ..
+            }
+        ));
     }
 }

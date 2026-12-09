@@ -797,3 +797,82 @@ async fn test_naiveproxy_head_request() -> Result<(), Box<dyn std::error::Error>
 
     Ok(())
 }
+
+#[tokio::test]
+async fn test_shoes_naiveproxy_uot_to_naiveproxy_server() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::time::Duration;
+
+    use common::certs::generate_test_cert_files;
+    use common::port_helper::PortHelper;
+    use common::socks5::{Socks5UdpAssociation, SocksDestination};
+    use common::test_fixture::start_shoes_server;
+    use common::test_servers::start_udp_echo_server;
+    use serde_json::json;
+
+    let mut ports = PortHelper::new();
+    let (server_ip, server_port) = ports.get_listener_port();
+    let (client_ip, client_port) = ports.get_listener_port();
+    let echo = start_udp_echo_server("127.0.0.1", 0).await?;
+    let (cert, key) = generate_test_cert_files()?;
+    let cert_path = cert.display().to_string();
+    let key_path = key.display().to_string();
+
+    let server_config = json!([{
+        "address": format!("{server_ip}:{server_port}"),
+        "protocol": {
+            "type": "tls",
+            "tls_targets": {
+                "test.naive.local": {
+                    "cert": cert_path,
+                    "key": key_path,
+                    "alpn_protocols": ["h2"],
+                    "protocol": {
+                        "type": "naiveproxy",
+                        "users": [{"name": "test", "username": "naiveuser", "password": "naivepass123"}],
+                    },
+                }
+            }
+        }
+    }]);
+    let client_config = json!([
+        {
+            "client_group": "upstream",
+            "client_chains": [{
+                "address": format!("{server_ip}:{server_port}"),
+                "protocol": {
+                    "type": "tls",
+                    "verify": false,
+                    "sni_hostname": "test.naive.local",
+                    "alpn_protocols": ["h2"],
+                    "protocol": {
+                        "type": "naiveproxy",
+                        "username": "naiveuser",
+                        "password": "naivepass123",
+                    },
+                },
+            }],
+        },
+        {
+            "address": format!("{client_ip}:{client_port}"),
+            "protocol": {"type": "socks"},
+            "rules": [{"mask": "0.0.0.0/0", "client_chain": "upstream"}],
+        },
+    ]);
+
+    let (_server, _server_cfg) = start_shoes_server(&server_config.to_string())?;
+    let (_client, _client_cfg) = start_shoes_server(&client_config.to_string())?;
+    ports.wait_for_all_ports().await?;
+
+    let association = Socks5UdpAssociation::connect(&client_ip, client_port).await?;
+    let response = association
+        .send_to_with_timeout(
+            SocksDestination::Ip(echo.local_addr()),
+            b"NaiveProxy UoT test",
+            Duration::from_secs(5),
+        )
+        .await?;
+    assert_eq!(response, b"NaiveProxy UoT test [ECHO]");
+
+    Ok(())
+}

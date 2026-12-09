@@ -28,15 +28,8 @@ impl Hysteria2ClientConfig {
     pub fn validate(&self) -> io::Result<()> {
         http::HeaderValue::from_bytes(self.password.0.as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid HY2 auth header"))?;
-        if self
-            .obfs
-            .as_ref()
-            .is_some_and(|obfs| obfs.password().0.len() < 4)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Salamander password must contain at least 4 bytes",
-            ));
+        if let Some(obfs) = &self.obfs {
+            obfs.validate()?;
         }
         if let Some(hopping) = &self.hopping {
             hopping.parse_ports()?;
@@ -57,6 +50,16 @@ impl Obfuscation {
         match self {
             Self::Salamander { password } => password,
         }
+    }
+
+    pub fn validate(&self) -> io::Result<()> {
+        if self.password().0.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Salamander password must contain at least 4 bytes",
+            ));
+        }
+        Ok(())
     }
 }
 

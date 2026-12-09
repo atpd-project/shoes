@@ -1449,7 +1449,9 @@ fn server_contains_masque(protocol: &ServerProxyConfig) -> bool {
             reality_targets,
             ..
         } => {
-            tls_targets.values().any(|t| server_contains_masque(&t.protocol))
+            tls_targets
+                .values()
+                .any(|t| server_contains_masque(&t.protocol))
                 || default_tls_target
                     .as_ref()
                     .is_some_and(|t| server_contains_masque(&t.protocol))
@@ -1571,8 +1573,7 @@ fn validate_snell_client(
             crate::snell::snell_handler::SnellVersion::V3
         });
 
-    if ver == crate::snell::snell_handler::SnellVersion::V6
-        && !(12..=255).contains(&password.len())
+    if ver == crate::snell::snell_handler::SnellVersion::V6 && !(12..=255).contains(&password.len())
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -2427,6 +2428,11 @@ fn validate_server_proxy_scalars(
                 format!("{server_proxy_config} requires a top-level QUIC listener"),
             ));
         }
+        ServerProxyConfig::Hysteria2 {
+            obfs: Some(obfs), ..
+        } => {
+            obfs.validate()?;
+        }
         ServerProxyConfig::Xhttp(config) => {
             config.validate()?;
         }
@@ -2929,9 +2935,11 @@ fn resolve_server_proxy_config(
         }
         ServerProxyConfig::Hysteria2 {
             password,
+            obfs,
             udp_enabled,
         } => ResolvedServerProxyConfig::Hysteria2 {
             password,
+            obfs,
             udp_enabled,
         },
         ServerProxyConfig::TuicV5 {

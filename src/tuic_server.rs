@@ -205,9 +205,19 @@ async fn run_heartbeat_loop(
             _ = interval.tick() => {
                 // Send heartbeat datagram: [version, command_heartbeat]
                 let heartbeat = bytes::Bytes::from_static(&[5, COMMAND_TYPE_HEARTBEAT]);
-                if let Err(e) = connection.send_datagram(heartbeat) {
-                    // Per sing-box reference, heartbeat failure should close the connection
-                    return Err(std::io::Error::other(format!("heartbeat failed: {e}")));
+                match connection.send_datagram(heartbeat) {
+                    Ok(()) => {}
+                    Err(
+                        quinn::SendDatagramError::UnsupportedByPeer
+                        | quinn::SendDatagramError::Disabled,
+                    ) => {
+                        debug!("TUIC datagrams disabled by peer; stopping heartbeat loop");
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        // Per sing-box reference, heartbeat failure should close the connection
+                        return Err(std::io::Error::other(format!("heartbeat failed: {e}")));
+                    }
                 }
             }
         }

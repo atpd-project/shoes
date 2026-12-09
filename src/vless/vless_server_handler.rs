@@ -217,35 +217,49 @@ impl TcpServerHandler for VlessTcpServerHandler {
                     parse_remote_location_from_reader(&mut stream_reader, &mut server_stream)
                         .await?;
 
-                // Check for h2mux magic destination
-                if let Address::Hostname(host) = remote_location.address()
-                    && host == MUX_DESTINATION_HOST
-                    && remote_location.port() == MUX_DESTINATION_PORT
-                {
-                    // Send VLESS success response before spawning h2mux session
-                    write_all(&mut server_stream, SERVER_RESPONSE_HEADER).await?;
-                    server_stream.flush().await?;
+                // Check for h2mux or UoT magic destination
+                if let Address::Hostname(host) = remote_location.address() {
+                    if host == MUX_DESTINATION_HOST
+                        && remote_location.port() == MUX_DESTINATION_PORT
+                    {
+                        // Send VLESS success response before spawning h2mux session
+                        write_all(&mut server_stream, SERVER_RESPONSE_HEADER).await?;
+                        server_stream.flush().await?;
 
-                    let proxy_selector = self.proxy_selector.clone();
-                    let resolver = self.resolver.clone();
-                    let udp_enabled = self.udp_enabled;
+                        let proxy_selector = self.proxy_selector.clone();
+                        let resolver = self.resolver.clone();
+                        let udp_enabled = self.udp_enabled;
 
-                    // Pass any unparsed data for the h2mux session
-                    let initial_data = stream_reader.unparsed_data_owned();
+                        // Pass any unparsed data for the h2mux session
+                        let initial_data = stream_reader.unparsed_data_owned();
 
-                    return Ok(TcpServerSetupResult::Session(Box::pin(async move {
-                        if let Err(e) = handle_h2mux_session(
+                        return Ok(TcpServerSetupResult::Session(Box::pin(async move {
+                            if let Err(e) = handle_h2mux_session(
+                                server_stream,
+                                initial_data,
+                                udp_enabled,
+                                proxy_selector,
+                                resolver,
+                            )
+                            .await
+                            {
+                                debug!("H2MUX session ended: {}", e);
+                            }
+                        })));
+                    }
+                    if crate::uot::is_uot_magic_host(host) {
+                        write_all(&mut server_stream, SERVER_RESPONSE_HEADER).await?;
+                        server_stream.flush().await?;
+                        return crate::uot::setup_uot_server_stream(
+                            host,
                             server_stream,
-                            initial_data,
-                            udp_enabled,
-                            proxy_selector,
-                            resolver,
+                            stream_reader,
+                            self.udp_enabled,
+                            false,
+                            self.proxy_selector.clone(),
                         )
-                        .await
-                        {
-                            debug!("H2MUX session ended: {}", e);
-                        }
-                    })));
+                        .await;
+                    }
                 }
 
                 let unparsed_data = stream_reader.unparsed_data();
@@ -589,6 +603,49 @@ mod tests {
                 .await
                 .unwrap();
             assert!(matches!(setup, TcpServerSetupResult::Session(_)));
+            let mut response = [0; 2];
+            client.read_exact(&mut response).await.unwrap();
+            assert_eq!(response, SERVER_RESPONSE_HEADER);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn uot_v2_non_connect_is_accepted_and_respects_udp_enabled() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let make_req = || {
+                let mut request = vec![0];
+                request.extend_from_slice(&parse_uuid(USER_ID).unwrap());
+                request.extend_from_slice(&[0, COMMAND_TCP]);
+                request.extend_from_slice(&0u16.to_be_bytes());
+                request.extend_from_slice(&[2, crate::uot::UOT_V2_MAGIC_ADDRESS.len() as u8]);
+                request.extend_from_slice(crate::uot::UOT_V2_MAGIC_ADDRESS.as_bytes());
+                // UoT V2 header: is_connect=0, ATYP_IPV4=1, 0.0.0.0:0
+                request.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 0]);
+                request
+            };
+
+            // Disabled UDP rejects UoT.
+            let (server_io, mut client) = tokio::io::duplex(4096);
+            client.write_all(&make_req()).await.unwrap();
+            assert!(handler(None).setup_server_stream(Box::new(server_io)).await.is_err());
+
+            // Enabled UDP wraps into MultiDirectionalUdp.
+            let enabled = VlessTcpServerHandler::new(
+                USER_ID,
+                true,
+                Arc::new(ClientProxySelector::new(Vec::new())),
+                Arc::new(NativeResolver::new()),
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+            let (server_io, mut client) = tokio::io::duplex(4096);
+            client.write_all(&make_req()).await.unwrap();
+            let setup = enabled.setup_server_stream(Box::new(server_io)).await.unwrap();
+            assert!(matches!(setup, TcpServerSetupResult::MultiDirectionalUdp { .. }));
             let mut response = [0; 2];
             client.read_exact(&mut response).await.unwrap();
             assert_eq!(&response, SERVER_RESPONSE_HEADER);
