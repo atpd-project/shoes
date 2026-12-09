@@ -248,6 +248,12 @@ impl TcpServerHandler for VlessTcpServerHandler {
                         })));
                     }
                     if crate::uot::is_uot_magic_host(host) {
+                        if !self.udp_enabled {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::PermissionDenied,
+                                "UDP is not enabled",
+                            ));
+                        }
                         write_all(&mut server_stream, SERVER_RESPONSE_HEADER).await?;
                         server_stream.flush().await?;
                         return crate::uot::setup_uot_server_stream(
@@ -629,7 +635,12 @@ mod tests {
             // Disabled UDP rejects UoT.
             let (server_io, mut client) = tokio::io::duplex(4096);
             client.write_all(&make_req()).await.unwrap();
-            assert!(handler(None).setup_server_stream(Box::new(server_io)).await.is_err());
+            assert!(
+                handler(None)
+                    .setup_server_stream(Box::new(server_io))
+                    .await
+                    .is_err()
+            );
 
             // Enabled UDP wraps into MultiDirectionalUdp.
             let enabled = VlessTcpServerHandler::new(
@@ -644,8 +655,14 @@ mod tests {
             .unwrap();
             let (server_io, mut client) = tokio::io::duplex(4096);
             client.write_all(&make_req()).await.unwrap();
-            let setup = enabled.setup_server_stream(Box::new(server_io)).await.unwrap();
-            assert!(matches!(setup, TcpServerSetupResult::MultiDirectionalUdp { .. }));
+            let setup = enabled
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap();
+            assert!(matches!(
+                setup,
+                TcpServerSetupResult::MultiDirectionalUdp { .. }
+            ));
             let mut response = [0; 2];
             client.read_exact(&mut response).await.unwrap();
             assert_eq!(&response, SERVER_RESPONSE_HEADER);

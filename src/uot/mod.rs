@@ -89,11 +89,20 @@ pub async fn setup_uot_server_stream<S: crate::async_stream::AsyncStream + 'stat
         );
     }
     if host == UOT_V2_MAGIC_ADDRESS {
-        let is_connect = stream_reader.read_u8(&mut stream).await?;
+        let is_connect = match stream_reader.read_u8(&mut stream).await? {
+            0 => false,
+            1 => true,
+            other => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("invalid UoT v2 is_connect flag: {other}"),
+                ));
+            }
+        };
         let destination =
             crate::socks_handler::read_location(&mut stream, &mut stream_reader).await?;
         let unparsed_data = stream_reader.unparsed_data();
-        if is_connect == 1 {
+        if is_connect {
             let mut uot_v2_stream = UotV2Stream::new(stream);
             if !unparsed_data.is_empty() {
                 uot_v2_stream.feed_initial_read_data(unparsed_data)?;
@@ -150,11 +159,16 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(matches!(setup, TcpServerSetupResult::MultiDirectionalUdp { .. }));
+        assert!(matches!(
+            setup,
+            TcpServerSetupResult::MultiDirectionalUdp { .. }
+        ));
 
         for (is_connect, expect_bidi) in [(0u8, false), (1u8, true)] {
             let (s, mut c) = tokio::io::duplex(256);
-            c.write_all(&[is_connect, 1, 8, 8, 8, 8, 0, 53]).await.unwrap();
+            c.write_all(&[is_connect, 1, 8, 8, 8, 8, 0, 53])
+                .await
+                .unwrap();
             let setup = setup_uot_server_stream(
                 UOT_V2_MAGIC_ADDRESS,
                 s,
@@ -166,12 +180,36 @@ mod tests {
             .await
             .unwrap();
             match (expect_bidi, setup) {
-                (true, TcpServerSetupResult::BidirectionalUdp { remote_location, .. }) => {
+                (
+                    true,
+                    TcpServerSetupResult::BidirectionalUdp {
+                        remote_location, ..
+                    },
+                ) => {
                     assert_eq!(remote_location.to_string(), "8.8.8.8:53");
                 }
                 (false, TcpServerSetupResult::MultiDirectionalUdp { .. }) => {}
                 _ => panic!("unexpected UoT setup result for is_connect={is_connect}"),
             }
+        }
+
+        for invalid_flag in [2u8, 255u8] {
+            let (s, mut c) = tokio::io::duplex(256);
+            c.write_all(&[invalid_flag, 1, 8, 8, 8, 8, 0, 53])
+                .await
+                .unwrap();
+            let err = setup_uot_server_stream(
+                UOT_V2_MAGIC_ADDRESS,
+                s,
+                StreamReader::new_with_buffer_size(64),
+                true,
+                false,
+                selector.clone(),
+            )
+            .await
+            .err()
+            .expect("invalid is_connect flag must fail");
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         }
     }
 }
