@@ -18,6 +18,7 @@ use crate::async_stream::AsyncStream;
 use crate::util::allocate_vec;
 
 const DEFAULT_BUF_SIZE: usize = 16384;
+const BULK_BUF_SIZE: usize = 65536;
 pub(crate) const MAX_COPY_BYTES_PER_POLL: usize = 1024 * 1024;
 
 #[derive(Debug)]
@@ -26,9 +27,11 @@ struct CopyBuffer {
     truncation: Option<io::Error>,
     need_flush: bool,
     need_write_ping: bool,
+    promote_bulk: bool,
     start_index: usize,
     cache_length: usize,
     size: usize,
+    max_size: usize,
     buf: Box<[u8]>,
 }
 
@@ -38,16 +41,23 @@ impl CopyBuffer {
         !self.read_done && self.cache_length == 0 && !self.need_flush && !self.need_write_ping
     }
 
+    #[cfg(test)]
     pub fn new(size: usize, need_initial_flush: bool) -> Self {
+        Self::new_with_max(size, size, need_initial_flush)
+    }
+
+    pub fn new_with_max(size: usize, max_size: usize, need_initial_flush: bool) -> Self {
         let buf = allocate_vec(size);
         Self {
             read_done: false,
             truncation: None,
             need_flush: need_initial_flush,
             need_write_ping: false,
+            promote_bulk: false,
             start_index: 0,
             cache_length: 0,
             size,
+            max_size: max_size.max(size),
             buf: buf.into_boxed_slice(),
         }
     }
@@ -75,6 +85,13 @@ impl CopyBuffer {
             let mut read_pending = false;
             let mut write_pending = false;
 
+            if self.promote_bulk && self.cache_length == 0 && self.size < self.max_size {
+                self.buf = allocate_vec(self.max_size).into_boxed_slice();
+                self.size = self.max_size;
+                self.start_index = 0;
+                self.promote_bulk = false;
+            }
+
             // Read as much as possible before writing. Some AsyncStream implementations
             // packetize each poll_write call individually, so this reduces the overhead.
             while !self.read_done && self.cache_length < self.size {
@@ -100,6 +117,9 @@ impl CopyBuffer {
                             self.read_done = true;
                         } else {
                             self.cache_length += n;
+                            if self.cache_length == self.size && self.size < self.max_size {
+                                self.promote_bulk = true;
+                            }
                             coop.made_progress();
                         }
                     }
@@ -226,7 +246,8 @@ impl<'a, A: AsyncStream + ?Sized, B: AsyncStream + ?Sized> CopyBidirectional<'a,
         a: &'a mut A,
         b: &'a mut B,
         flush_a: bool,
-        buf_size: usize,
+        a_to_b_sizes: (usize, usize),
+        b_to_a_sizes: (usize, usize),
         shutdown_timeout: Option<std::time::Duration>,
     ) -> Self {
         let sleep_future = if a.supports_ping() || b.supports_ping() {
@@ -237,14 +258,16 @@ impl<'a, A: AsyncStream + ?Sized, B: AsyncStream + ?Sized> CopyBidirectional<'a,
             None
         };
 
-        let a_buf = CopyBuffer::new(copy_buffer_size(buf_size, b), false);
-        // A buffer owes the flush of the stream it writes to, not the one it reads from.
-        let b_buf = CopyBuffer::new(copy_buffer_size(buf_size, a), flush_a);
+        let a_to_b_buf_size = copy_buffer_size(a_to_b_sizes.0, b);
+        let b_to_a_buf_size = copy_buffer_size(b_to_a_sizes.0, a);
+        let a_to_b_max_size = copy_buffer_size(a_to_b_sizes.1, b);
+        let b_to_a_max_size = copy_buffer_size(b_to_a_sizes.1, a);
         Self {
             a,
             b,
-            a_buf,
-            b_buf,
+            // A buffer owes the flush of the stream it writes to, not the one it reads from.
+            a_buf: CopyBuffer::new_with_max(a_to_b_buf_size, a_to_b_max_size, false),
+            b_buf: CopyBuffer::new_with_max(b_to_a_buf_size, b_to_a_max_size, flush_a),
             a_to_b: TransferState::Running(shutdown_timeout),
             b_to_a: TransferState::Running(shutdown_timeout),
             sleep_future,
@@ -401,7 +424,14 @@ async fn copy_spliceable_inner<A: AsyncStream + ?Sized, B: AsyncStream + ?Sized>
         .await;
     }
 
-    let copy = CopyBidirectional::new(a, b, flush_a, DEFAULT_BUF_SIZE, shutdown_timeout);
+    let copy = CopyBidirectional::new(
+        a,
+        b,
+        flush_a,
+        (DEFAULT_BUF_SIZE, BULK_BUF_SIZE),
+        (DEFAULT_BUF_SIZE, BULK_BUF_SIZE),
+        shutdown_timeout,
+    );
     #[cfg(target_os = "linux")]
     let copy = CopyBidirectional {
         allow_splice: true,
@@ -432,7 +462,14 @@ pub(crate) async fn copy_buffered<A: AsyncStream + ?Sized, B: AsyncStream + ?Siz
 ) -> io::Result<()> {
     let a_flow = a.flow().cloned();
     let b_flow = b.flow().cloned();
-    let copy = CopyBidirectional::new(a, b, false, buf_size, Some(crate::util::SHUTDOWN_TIMEOUT));
+    let copy = CopyBidirectional::new(
+        a,
+        b,
+        false,
+        (buf_size, buf_size),
+        (buf_size, buf_size),
+        Some(crate::util::SHUTDOWN_TIMEOUT),
+    );
     crate::control::tracked_stream::during_flows(a_flow.as_deref(), b_flow.as_deref(), copy)
         .await
         .map(|_| ())
