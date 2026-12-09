@@ -11,6 +11,17 @@ use std::path::Path;
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
+pub fn new_udp_listener(bind_address: SocketAddr) -> std::io::Result<tokio::net::UdpSocket> {
+    let socket = new_socket2_udp_socket_with_buffers(
+        bind_address.is_ipv6(),
+        None,
+        Some(bind_address),
+        false,
+        None,
+    )?;
+    into_tokio_udp_socket(socket)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UdpBufferSizes {
     pub recv: usize,
