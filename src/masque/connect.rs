@@ -36,6 +36,79 @@ pub(crate) fn parse_connect_target(request: &Request<()>) -> Result<NetLocation,
     Ok(target)
 }
 
+pub(crate) enum ConnectH1Prep {
+    Ready(TcpClientSetupResult),
+    Sniff(Box<PreparedTcp>),
+    Reject(StatusCode),
+}
+
+pub(crate) async fn prepare_connect_h1(
+    ctx: &MasqueConnCtx,
+    request: &Request<()>,
+) -> ConnectH1Prep {
+    let target = match parse_connect_target(request) {
+        Ok(target) => target,
+        Err(status) => return ConnectH1Prep::Reject(status),
+    };
+
+    let prepared = match PreparedTcp::new(&ctx.selector, target, Vec::new()) {
+        Ok(prepared) => prepared.with_source(Some(ctx.peer)),
+        Err(_) => return ConnectH1Prep::Reject(StatusCode::BAD_GATEWAY),
+    };
+
+    if prepared.needs_sniff_read() {
+        return ConnectH1Prep::Sniff(Box::new(prepared));
+    }
+
+    let mut no_read = tokio::io::empty();
+    let result = crate::util::timeout_stream_setup(async {
+        let route = prepared
+            .route(&mut no_read, &ctx.selector, &ctx.resolver)
+            .await?;
+        route.connect(&ctx.resolver).await
+    })
+    .await;
+
+    match result {
+        Ok(routed) => match routed.setup {
+            Some(upstream) => ConnectH1Prep::Ready(upstream),
+            None => ConnectH1Prep::Reject(StatusCode::FORBIDDEN),
+        },
+        Err(err) => {
+            let status = if err.kind() == io::ErrorKind::TimedOut {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            ConnectH1Prep::Reject(status)
+        }
+    }
+}
+
+pub(crate) async fn run_connect_h1(
+    ctx: MasqueConnCtx,
+    mut stream: Box<dyn AsyncStream>,
+    prep: ConnectH1Prep,
+) -> io::Result<()> {
+    match prep {
+        ConnectH1Prep::Ready(upstream) => relay_connect_stream(stream, upstream, Vec::new()).await,
+        ConnectH1Prep::Sniff(prepared) => {
+            let routed = crate::util::timeout_stream_setup(async {
+                let route = prepared
+                    .route(&mut stream, &ctx.selector, &ctx.resolver)
+                    .await?;
+                route.connect(&ctx.resolver).await
+            })
+            .await?;
+            let Some(upstream) = routed.setup else {
+                return Ok(());
+            };
+            relay_connect_stream(stream, upstream, routed.prefix).await
+        }
+        ConnectH1Prep::Reject(_) => Ok(()),
+    }
+}
+
 pub(crate) async fn handle_connect_h3<S>(
     ctx: MasqueConnCtx,
     request: Request<()>,
@@ -204,10 +277,7 @@ where
         .status(status)
         .body(())
         .expect("valid status response");
-    stream
-        .send_response(resp)
-        .await
-        .map_err(io::Error::other)?;
+    stream.send_response(resp).await.map_err(io::Error::other)?;
     stream.finish().await.map_err(io::Error::other)
 }
 
@@ -313,7 +383,8 @@ where
         if let H3SendState::Idle(Some(send)) = self.send.get_mut() {
             send.stop_stream(h3::error::Code::H3_REQUEST_CANCELLED);
         }
-        self.recv.stop_sending(h3::error::Code::H3_REQUEST_CANCELLED);
+        self.recv
+            .stop_sending(h3::error::Code::H3_REQUEST_CANCELLED);
     }
 }
 

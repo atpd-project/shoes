@@ -19,7 +19,7 @@ use super::{
 
 const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-enum ConnectUdpPrep {
+pub(crate) enum ConnectUdpPrep {
     Ready {
         target: NetLocation,
         relay: UdpRelay,
@@ -27,7 +27,7 @@ enum ConnectUdpPrep {
     Reject(StatusCode),
 }
 
-fn prepare_connect_udp(ctx: &MasqueConnCtx, request: &Request<()>) -> ConnectUdpPrep {
+pub(crate) fn prepare_connect_udp(ctx: &MasqueConnCtx, request: &Request<()>) -> ConnectUdpPrep {
     if !ctx.config.udp_enabled {
         let status = if ctx.config.stealth_404 {
             StatusCode::NOT_FOUND
@@ -227,6 +227,57 @@ pub(crate) async fn handle_connect_udp_h2(
                 idle_sleep.as_mut().reset(Instant::now() + UDP_IDLE_TIMEOUT);
                 let frame = encode_capsule(&Capsule::Datagram(encode_context0_datagram(&data)));
                 send_h2_data(&mut send, frame).await?;
+            }
+        }
+    }
+}
+
+pub(crate) async fn run_connect_udp_h1<IO>(
+    mut io: IO,
+    target: NetLocation,
+    relay: UdpRelay,
+) -> io::Result<()>
+where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut decoder = super::capsule_decoder();
+    let mut buf = vec![0u8; super::MAX_CAPSULE_BYTES];
+    let idle_sleep = tokio::time::sleep(UDP_IDLE_TIMEOUT);
+    tokio::pin!(idle_sleep);
+
+    loop {
+        tokio::select! {
+            () = &mut idle_sleep => {
+                let _ = io.shutdown().await;
+                return Ok(());
+            }
+            read_res = io.read(&mut buf) => {
+                match read_res {
+                    Ok(0) => {
+                        let _ = io.shutdown().await;
+                        return Ok(());
+                    }
+                    Ok(n) => {
+                        idle_sleep.as_mut().reset(Instant::now() + UDP_IDLE_TIMEOUT);
+                        decoder.feed(&buf[..n]);
+                        if !drain_capsules(&mut decoder, &relay, &target)? {
+                            let _ = io.shutdown().await;
+                            return Ok(());
+                        }
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            reply_res = relay.recv() => {
+                let Ok((data, _src)) = reply_res else {
+                    let _ = io.shutdown().await;
+                    return Ok(());
+                };
+                idle_sleep.as_mut().reset(Instant::now() + UDP_IDLE_TIMEOUT);
+                let frame = encode_capsule(&Capsule::Datagram(encode_context0_datagram(&data)));
+                super::send_h1_data(&mut io, &frame).await?;
             }
         }
     }
