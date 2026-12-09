@@ -483,6 +483,12 @@ fn create_handler(
                 "NaiveProxy must be used inside a TLS or Reality protocol",
             ));
         }
+        ResolvedServerProxyConfig::Masque(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "MASQUE requires QUIC or TLS transport",
+            ));
+        }
         unknown_config => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
@@ -568,6 +574,10 @@ fn create_tls_server_target(
         naive_alpn
     } else if let ResolvedServerProxyConfig::Xhttp(config) = &protocol {
         config.tls_alpn(&alpn_protocols)?
+    } else if matches!(protocol, ResolvedServerProxyConfig::Masque(_))
+        && alpn_protocols.is_unspecified()
+    {
+        vec!["h2".to_string()]
     } else {
         alpn_protocols.into_vec()
     };
@@ -611,6 +621,12 @@ fn create_tls_server_target(
             udp_enabled,
             padding_enabled: padding,
         })
+    } else if let ResolvedServerProxyConfig::Masque(config) = protocol {
+        InnerProtocol::Masque(Arc::new(crate::masque::MasqueServer::new(
+            config,
+            effective_selector.clone(),
+            resolver.clone(),
+        )?))
     } else if vision {
         InnerProtocol::VisionVless(create_vision_vless_config(&protocol)?)
     } else {
@@ -1091,6 +1107,11 @@ mod tests {
                 json!({"type": "naive", "users": [{"username": "user", "password": "do-not-log"}]}),
                 ErrorKind::InvalidInput,
                 "NaiveProxy must be used inside a TLS or Reality protocol",
+            ),
+            (
+                json!({"type": "masque", "users": [{"username": "user", "password": "do-not-log"}]}),
+                ErrorKind::InvalidInput,
+                "MASQUE requires QUIC or TLS transport",
             ),
             (
                 json!({"type": "tls", "default_target": {"cert": "unused", "key": "unused", "vision": true, "protocol": {"type": "trojan", "password": "do-not-log"}}}),

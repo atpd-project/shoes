@@ -1037,6 +1037,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "h3-datagram"
+version = "0.0.2"
+source = "git+https://github.com/cfal/h3?rev=0044d8a618c6e85c6dc300fec0ddfaa655ac1bb7#0044d8a618c6e85c6dc300fec0ddfaa655ac1bb7"
+dependencies = [
+ "bytes",
+ "h3",
+]
+
+[[package]]
 name = "h3-quinn"
 version = "0.0.10"
 source = "git+https://github.com/cfal/h3?rev=0044d8a618c6e85c6dc300fec0ddfaa655ac1bb7#0044d8a618c6e85c6dc300fec0ddfaa655ac1bb7"
@@ -1044,6 +1053,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "h3",
+ "h3-datagram",
  "quinn",
  "tokio-util",
 ]
@@ -2889,6 +2899,7 @@ dependencies = [
  "gotatun",
  "h2",
  "h3",
+ "h3-datagram",
  "h3-quinn",
  "hickory-resolver",
  "http",
