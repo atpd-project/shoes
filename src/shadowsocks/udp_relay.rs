@@ -18,6 +18,7 @@ use crate::resolver::Resolver;
 use crate::routing::udp_relay::UdpRelay;
 
 pub const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+pub const MAX_UDP_SESSIONS: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum SessionKey {
@@ -35,6 +36,26 @@ struct ShadowsocksUdpSession {
 impl Drop for ShadowsocksUdpSession {
     fn drop(&mut self) {
         self.return_task.abort();
+    }
+}
+
+fn evict_sessions_if_full(
+    sessions: &mut HashMap<SessionKey, ShadowsocksUdpSession>,
+    max_sessions: usize,
+) {
+    if sessions.len() < max_sessions {
+        return;
+    }
+    sessions.retain(|_, session| session.relay.idle_for() < SESSION_IDLE_TIMEOUT);
+    while sessions.len() >= max_sessions {
+        let Some(oldest_key) = sessions
+            .iter()
+            .max_by_key(|(_, session)| session.relay.idle_for())
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        sessions.remove(&oldest_key);
     }
 }
 
@@ -100,6 +121,7 @@ pub async fn run_shadowsocks_udp_listener(
                         *session.client_addr.lock() = client_addr;
                         let _ = session.relay.send_to(Bytes::copy_from_slice(&payload), target);
                     } else {
+                        evict_sessions_if_full(&mut sessions, MAX_UDP_SESSIONS);
                         let relay = match UdpRelay::new(
                             proxy_selector.clone(),
                             resolver.clone(),
@@ -120,7 +142,7 @@ pub async fn run_shadowsocks_udp_listener(
                         let client_addr_holder = Arc::new(Mutex::new(client_addr));
                         let client_addr_holder_clone = client_addr_holder.clone();
 
-                        let return_task = tokio::spawn(async move {
+                        let return_task = crate::network_tasks::spawn(async move {
                             while let Ok((data, origin_target)) = relay_clone.recv().await {
                                 match encrypt_server_udp_packet_legacy(&origin_target, &data, &key_clone, cipher) {
                                     Ok(resp_packet) => {
@@ -135,7 +157,8 @@ pub async fn run_shadowsocks_udp_listener(
                                     }
                                 }
                             }
-                        }).abort_handle();
+                        })
+                        .abort_handle();
 
                         sessions.insert(session_key, ShadowsocksUdpSession {
                             relay,
@@ -165,6 +188,7 @@ pub async fn run_shadowsocks_udp_listener(
                         *session.client_addr.lock() = client_addr;
                         let _ = session.relay.send_to(Bytes::copy_from_slice(&dec.payload), dec.target);
                     } else {
+                        evict_sessions_if_full(&mut sessions, MAX_UDP_SESSIONS);
                         let mut filter = SlidingWindowFilter::new();
                         filter.validate_and_update(dec.packet_id);
 
@@ -194,7 +218,7 @@ pub async fn run_shadowsocks_udp_listener(
                         let client_addr_holder_clone = client_addr_holder.clone();
                         let client_session_id = dec.session_id;
 
-                        let return_task = tokio::spawn(async move {
+                        let return_task = crate::network_tasks::spawn(async move {
                             let mut server_packet_id: u64 = 1;
                             while let Ok((data, origin_target)) = relay_clone.recv().await {
                                 match encrypt_server_udp_packet_2022(
@@ -219,7 +243,8 @@ pub async fn run_shadowsocks_udp_listener(
                                     }
                                 }
                             }
-                        }).abort_handle();
+                        })
+                        .abort_handle();
 
                         sessions.insert(session_key, ShadowsocksUdpSession {
                             relay,
@@ -391,7 +416,7 @@ mod tests {
                 .to_be_bytes(),
         );
         plain.extend_from_slice(&0u16.to_be_bytes()); // padding size = 0
-        crate::shadowsocks::udp_packet::write_socks5_target(&target, &mut plain);
+        crate::shadowsocks::udp_packet::write_socks5_target(&target, &mut plain).unwrap();
         plain.extend_from_slice(test_payload);
 
         let nonce = aws_lc_rs::aead::Nonce::try_assume_unique_for_key(&nonce_bytes).unwrap();
@@ -420,5 +445,49 @@ mod tests {
 
         assert!(n > 16);
         listener_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_evict_sessions_if_full_caps_size_and_aborts_oldest() {
+        let selector = Arc::new(ClientProxySelector::new(Vec::new()));
+        let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
+        let mut sessions = HashMap::new();
+        let addr: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+
+        let first_handle = tokio::spawn(std::future::pending::<()>());
+        let first_abort = first_handle.abort_handle();
+        let first_relay =
+            Arc::new(UdpRelay::new(selector.clone(), resolver.clone(), Some(addr)).unwrap());
+        sessions.insert(
+            SessionKey::Aead2022(1),
+            ShadowsocksUdpSession {
+                relay: first_relay,
+                client_addr: Arc::new(Mutex::new(addr)),
+                filter: None,
+                return_task: first_abort,
+            },
+        );
+
+        tokio::time::sleep(Duration::from_millis(15)).await;
+
+        let second_handle = tokio::spawn(std::future::pending::<()>());
+        let second_abort = second_handle.abort_handle();
+        let second_relay = Arc::new(UdpRelay::new(selector, resolver, Some(addr)).unwrap());
+        sessions.insert(
+            SessionKey::Aead2022(2),
+            ShadowsocksUdpSession {
+                relay: second_relay,
+                client_addr: Arc::new(Mutex::new(addr)),
+                filter: None,
+                return_task: second_abort,
+            },
+        );
+
+        evict_sessions_if_full(&mut sessions, 2);
+        assert_eq!(sessions.len(), 1);
+        assert!(sessions.contains_key(&SessionKey::Aead2022(2)));
+        assert!(first_handle.await.unwrap_err().is_cancelled());
+        drop(sessions);
+        assert!(second_handle.await.unwrap_err().is_cancelled());
     }
 }

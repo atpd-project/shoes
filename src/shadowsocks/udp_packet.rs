@@ -1,7 +1,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aws_lc_rs::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey, NONCE_LEN};
+use aws_lc_rs::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use aws_lc_rs::cipher::{
     AES_128, AES_256, DecryptingKey, DecryptionContext, EncryptingKey, EncryptionContext,
     UnboundCipherKey,
@@ -105,7 +105,7 @@ pub fn parse_socks5_target(data: &[u8]) -> std::io::Result<(NetLocation, usize)>
 }
 
 /// Serialize SOCKS5 target address into buffer.
-pub fn write_socks5_target(location: &NetLocation, buf: &mut Vec<u8>) {
+pub fn write_socks5_target(location: &NetLocation, buf: &mut Vec<u8>) -> std::io::Result<()> {
     let (address, port) = location.components();
     match address {
         Address::Ipv4(v4) => {
@@ -119,13 +119,20 @@ pub fn write_socks5_target(location: &NetLocation, buf: &mut Vec<u8>) {
             buf.extend_from_slice(&port.to_be_bytes());
         }
         Address::Hostname(domain) => {
-            buf.push(ADDR_TYPE_DOMAIN_NAME);
             let bytes = domain.as_bytes();
-            buf.push(bytes.len() as u8);
+            let len = u8::try_from(bytes.len()).map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("domain name too long for SOCKS5: {} bytes", bytes.len()),
+                )
+            })?;
+            buf.push(ADDR_TYPE_DOMAIN_NAME);
+            buf.push(len);
             buf.extend_from_slice(bytes);
             buf.extend_from_slice(&port.to_be_bytes());
         }
     }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -161,9 +168,7 @@ pub fn decrypt_client_udp_packet_legacy(
 
     let plain = less_safe
         .open_in_place(nonce, Aad::empty(), &mut in_out)
-        .map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "AEAD decrypt failed")
-        })?;
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "AEAD decrypt failed"))?;
 
     let (target, addr_len) = parse_socks5_target(plain)?;
     let payload = plain[addr_len..].to_vec();
@@ -189,7 +194,7 @@ pub fn encrypt_server_udp_packet_legacy(
     let less_safe = LessSafeKey::new(unbound);
 
     let mut body = Vec::with_capacity(19 + payload.len() + cipher.algorithm().tag_len());
-    write_socks5_target(target, &mut body);
+    write_socks5_target(target, &mut body)?;
     body.extend_from_slice(payload);
 
     let nonce = Nonce::try_assume_unique_for_key(&[0u8; NONCE_LEN])
@@ -390,9 +395,13 @@ pub fn decrypt_client_udp_packet_2022(
             .map_err(|_| std::io::Error::other("invalid key length for 2022 ChaCha20-Poly1305"))?;
         let nonce_24: &[u8; 24] = data[..24].try_into().unwrap();
         let mut ciphertext = data[24..].to_vec();
-        let plain = xchacha20_poly1305_open_in_place(key_32, nonce_24, &mut ciphertext).map_err(
-            |_| std::io::Error::new(std::io::ErrorKind::InvalidData, "2022 ChaCha decrypt failed"),
-        )?;
+        let plain =
+            xchacha20_poly1305_open_in_place(key_32, nonce_24, &mut ciphertext).map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "2022 ChaCha decrypt failed",
+                )
+            })?;
 
         let session_id = u64::from_be_bytes(plain[0..8].try_into().unwrap());
         let packet_id = u64::from_be_bytes(plain[8..16].try_into().unwrap());
@@ -465,7 +474,7 @@ pub fn encrypt_server_udp_packet_2022(
         plaintext.extend_from_slice(&get_now_unix().to_be_bytes());
         plaintext.extend_from_slice(&client_session_id.to_be_bytes());
         plaintext.extend_from_slice(&0u16.to_be_bytes()); // padding size = 0
-        write_socks5_target(target, &mut plaintext);
+        write_socks5_target(target, &mut plaintext)?;
         plaintext.extend_from_slice(payload);
 
         let nonce = Nonce::try_assume_unique_for_key(&nonce_bytes)
@@ -509,7 +518,7 @@ pub fn encrypt_server_udp_packet_2022(
         plaintext.extend_from_slice(&get_now_unix().to_be_bytes());
         plaintext.extend_from_slice(&client_session_id.to_be_bytes());
         plaintext.extend_from_slice(&0u16.to_be_bytes()); // padding size = 0
-        write_socks5_target(target, &mut plaintext);
+        write_socks5_target(target, &mut plaintext)?;
         plaintext.extend_from_slice(payload);
 
         xchacha20_poly1305_seal_in_place_append_tag(key_32, &nonce_24, &mut plaintext)
@@ -629,11 +638,17 @@ mod tests {
 
         for target in targets {
             let mut buf = Vec::new();
-            write_socks5_target(&target, &mut buf);
+            write_socks5_target(&target, &mut buf).unwrap();
             let (parsed, len) = parse_socks5_target(&buf).unwrap();
             assert_eq!(len, buf.len());
             assert_eq!(parsed, target);
         }
+
+        let too_long = NetLocation::new(Address::Hostname("a".repeat(256)), 443);
+        let mut buf = Vec::new();
+        let err = write_socks5_target(&too_long, &mut buf).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(buf.is_empty());
     }
 
     #[test]
@@ -657,7 +672,7 @@ mod tests {
             let less_safe = LessSafeKey::new(unbound);
 
             let mut plain = Vec::new();
-            write_socks5_target(&target, &mut plain);
+            write_socks5_target(&target, &mut plain).unwrap();
             plain.extend_from_slice(payload);
 
             let nonce = Nonce::try_assume_unique_for_key(&[0u8; NONCE_LEN]).unwrap();
@@ -724,7 +739,7 @@ mod tests {
                 plain.push(TYPE_CLIENT_PAYLOAD);
                 plain.extend_from_slice(&get_now_unix().to_be_bytes());
                 plain.extend_from_slice(&0u16.to_be_bytes()); // padding size = 0
-                write_socks5_target(&target, &mut plain);
+                write_socks5_target(&target, &mut plain).unwrap();
                 plain.extend_from_slice(payload);
 
                 let nonce = Nonce::try_assume_unique_for_key(&nonce_bytes).unwrap();
@@ -756,7 +771,7 @@ mod tests {
                 plain.push(TYPE_CLIENT_PAYLOAD);
                 plain.extend_from_slice(&get_now_unix().to_be_bytes());
                 plain.extend_from_slice(&0u16.to_be_bytes());
-                write_socks5_target(&target, &mut plain);
+                write_socks5_target(&target, &mut plain).unwrap();
                 plain.extend_from_slice(payload);
 
                 let key_32: &[u8; 32] = key_bytes.as_ref().try_into().unwrap();
@@ -768,8 +783,7 @@ mod tests {
             };
 
             // Server decrypts client packet
-            let dec =
-                decrypt_client_udp_packet_2022(&client_packet, &key_bytes, cipher).unwrap();
+            let dec = decrypt_client_udp_packet_2022(&client_packet, &key_bytes, cipher).unwrap();
             assert_eq!(dec.session_id, client_session_id);
             assert_eq!(dec.packet_id, client_packet_id);
             assert_eq!(dec.target, target);
