@@ -1072,10 +1072,11 @@ fn masque_config_deserialization_defaults_and_validation() {
         );
     }
 
-    // 3. Valid TCP + TLS + MASQUE (HTTP/2 fallback) in both tls_targets and default_target
+    // 3. Valid TCP + TLS + MASQUE (HTTP/2 and HTTP/1.1) in both tls_targets and default_target
     for alpn in [
         None,
         Some(serde_json::json!(["h2"])),
+        Some(serde_json::json!(["http/1.1"])),
         Some(serde_json::json!(["h2", "http/1.1"])),
     ] {
         let mut target = serde_json::json!({
@@ -1136,11 +1137,21 @@ fn masque_config_deserialization_defaults_and_validation() {
         assert!(m.validate().is_err(), "should reject {bad_ip_cfg}");
     }
 
-    // 6. Reject mtu outside 1280..=1452, max_concurrent_requests == 0, invalid templates, bad users
+    // 6. Reject mtu outside 1280..=9000, max_concurrent_requests == 0, invalid templates, bad users
+    let mtu_1500_cfg: ServerProxyConfig = serde_json::from_value(serde_json::json!({
+        "type": "masque",
+        "mtu": 1500,
+    }))
+    .unwrap();
+    let ServerProxyConfig::Masque(mtu_1500) = mtu_1500_cfg else {
+        panic!();
+    };
+    assert!(mtu_1500.validate().is_ok());
+
     for bad_cfg in [
         serde_json::json!({"type": "masque", "mtu": 1279}),
         serde_json::json!({"type": "masque", "mtu": 0}),
-        serde_json::json!({"type": "masque", "mtu": 1453}),
+        serde_json::json!({"type": "masque", "mtu": 9001}),
         serde_json::json!({"type": "masque", "max_concurrent_requests": 0}),
         serde_json::json!({"type": "masque", "udp_template": "relative/no-leading-slash/{target_host}/{target_port}"}),
         serde_json::json!({"type": "masque", "udp_template": "/udp/{target_host}/missing-port"}),
@@ -1190,9 +1201,37 @@ fn masque_config_deserialization_defaults_and_validation() {
         "TLS masque without users or mTLS must fail"
     );
 
-    // 8. Reject bare TCP without TLS, websocket/httpupgrade/grpc/shadowtls/sudoku_mask/reality
+    // 8. Plain TCP allowed only with allow_insecure_http: true and users; nested wrappers still rejected
+    let plain_ok_yaml = serde_json::json!([{
+        "address": "127.0.0.1:8080",
+        "protocol": {
+            "type": "masque",
+            "allow_insecure_http": true,
+            "users": [{"username": "alice", "password": "secret"}]
+        }
+    }]);
+    let plain_ok_cfgs: Vec<crate::config::Config> =
+        serde_yaml::from_str(&plain_ok_yaml.to_string()).unwrap();
+    create_server_configs(plain_ok_cfgs).unwrap();
+
+    let plain_no_auth_yaml = serde_json::json!([{
+        "address": "127.0.0.1:8080",
+        "protocol": {
+            "type": "masque",
+            "allow_insecure_http": true
+        }
+    }]);
+    let plain_no_auth_cfgs: Vec<crate::config::Config> =
+        serde_yaml::from_str(&plain_no_auth_yaml.to_string()).unwrap();
+    assert!(create_server_configs(plain_no_auth_cfgs).is_err());
+
     let masque_with_user = serde_json::json!({
         "type": "masque",
+        "users": [{"username": "alice", "password": "secret"}]
+    });
+    let masque_insecure_with_user = serde_json::json!({
+        "type": "masque",
+        "allow_insecure_http": true,
         "users": [{"username": "alice", "password": "secret"}]
     });
     for invalid_server in [
@@ -1202,7 +1241,7 @@ fn masque_config_deserialization_defaults_and_validation() {
         }),
         serde_json::json!({
             "address": "0.0.0.0:8080",
-            "protocol": {"type": "websocket", "targets": [{"protocol": masque_with_user}]}
+            "protocol": {"type": "websocket", "targets": [{"protocol": masque_insecure_with_user}]}
         }),
         serde_json::json!({
             "address": "0.0.0.0:8080",
@@ -1256,7 +1295,7 @@ fn masque_config_deserialization_defaults_and_validation() {
             "quic_settings": {"cert": cert_pem, "key": key_pem, "alpn_protocols": []},
             "protocol": masque_with_user
         }),
-        // TLS with ALPN missing h2
+        // TLS with non-HTTP ALPN
         serde_json::json!({
             "address": "0.0.0.0:443",
             "protocol": {
@@ -1264,7 +1303,19 @@ fn masque_config_deserialization_defaults_and_validation() {
                 "default_target": {
                     "cert": cert_pem,
                     "key": key_pem,
-                    "alpn_protocols": ["http/1.1"],
+                    "alpn_protocols": ["h3"],
+                    "protocol": masque_with_user
+                }
+            }
+        }),
+        serde_json::json!({
+            "address": "0.0.0.0:443",
+            "protocol": {
+                "type": "tls",
+                "default_target": {
+                    "cert": cert_pem,
+                    "key": key_pem,
+                    "alpn_protocols": ["h2", "acme-tls/1"],
                     "protocol": masque_with_user
                 }
             }

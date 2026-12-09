@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::option_util::NoneOrSome;
 
+use super::common::is_false;
+
 const DEFAULT_UDP_TEMPLATE: &str = "/.well-known/masque/udp/{target_host}/{target_port}/";
 const DEFAULT_IP_TEMPLATE: &str = "/.well-known/masque/ip/{target}/{ipproto}/";
 const DEFAULT_MTU: u16 = 1280;
-const MAX_MTU: u16 = 1452;
+const MAX_MTU: u16 = 9000;
 const DEFAULT_MAX_CONCURRENT_REQUESTS: usize = 1024;
 
 pub(crate) fn invalid(message: &str) -> io::Error {
@@ -49,6 +51,8 @@ pub struct MasqueServerConfig {
     pub advertise_routes: Vec<IpNetwork>,
     pub mtu: u16,
     pub stealth_404: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_insecure_http: bool,
     pub max_concurrent_requests: usize,
 }
 
@@ -64,6 +68,7 @@ impl Default for MasqueServerConfig {
             advertise_routes: Vec::new(),
             mtu: DEFAULT_MTU,
             stealth_404: true,
+            allow_insecure_http: false,
             max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
         }
     }
@@ -90,14 +95,11 @@ impl MasqueServerConfig {
         crate::masque::wire::UdpUriTemplate::parse(&self.udp_template)?;
         crate::masque::wire::IpUriTemplate::parse(&self.ip_template)?;
 
-        // 1452 keeps tunnel packets inside one QUIC datagram on a 1500-byte path.
         if !(DEFAULT_MTU..=MAX_MTU).contains(&self.mtu) {
-            return Err(invalid("MASQUE mtu must be between 1280 and 1452"));
+            return Err(invalid("MASQUE mtu must be between 1280 and 9000"));
         }
         if self.max_concurrent_requests == 0 {
-            return Err(invalid(
-                "MASQUE max_concurrent_requests must be at least 1",
-            ));
+            return Err(invalid("MASQUE max_concurrent_requests must be at least 1"));
         }
 
         if self.ip_enabled && self.tunnel_addresses.is_empty() {

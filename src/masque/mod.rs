@@ -2,6 +2,7 @@ pub mod auth;
 pub mod connect;
 pub mod connect_ip;
 pub mod connect_udp;
+pub mod h1_server;
 pub mod h2_server;
 pub mod h3_server;
 pub mod ip_pool;
@@ -18,6 +19,7 @@ use std::time::Duration;
 use bytes::{Buf, Bytes};
 use h3_datagram::datagram_handler::SendDatagramError;
 use http::{Response, StatusCode};
+use tokio::io::AsyncWriteExt;
 
 use crate::async_stream::AsyncStream;
 use crate::client_proxy_selector::ClientProxySelector;
@@ -111,6 +113,18 @@ pub(crate) async fn send_h2_data(
             .map_err(io::Error::other)?;
     }
     Ok(())
+}
+
+pub(crate) async fn send_h1_data<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    data: &[u8],
+) -> io::Result<()> {
+    tokio::time::timeout(SEND_STALL_TIMEOUT, async {
+        writer.write_all(data).await?;
+        writer.flush().await
+    })
+    .await
+    .map_err(|_| send_stalled())?
 }
 
 pub(crate) async fn send_h3_data_with_timeout<S: h3::quic::SendStream<Bytes>>(
@@ -259,5 +273,67 @@ impl MasqueServer {
         peer_authenticated_by_mtls: bool,
     ) -> io::Result<()> {
         h2_server::serve_h2_stream(self, stream, peer, peer_authenticated_by_mtls).await
+    }
+
+    pub async fn serve_h1_stream<IO: AsyncStream + 'static>(
+        &self,
+        stream: IO,
+        peer: SocketAddr,
+        peer_authenticated_by_mtls: bool,
+    ) -> io::Result<()> {
+        h1_server::serve_h1_stream(self, stream, peer, peer_authenticated_by_mtls).await
+    }
+}
+
+/// Top-level plain HTTP/1.1 + prior-knowledge `h2c` handler for deployments behind a TLS-terminating reverse proxy.
+#[derive(Debug)]
+pub struct MasqueTcpServerHandler {
+    server: Arc<MasqueServer>,
+}
+
+impl MasqueTcpServerHandler {
+    pub fn new(server: MasqueServer) -> Self {
+        Self {
+            server: Arc::new(server),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::tcp::tcp_handler::TcpServerHandler for MasqueTcpServerHandler {
+    async fn setup_server_stream(
+        &self,
+        mut server_stream: Box<dyn AsyncStream>,
+    ) -> io::Result<crate::tcp::tcp_handler::TcpServerSetupResult> {
+        const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+        let peer = server_stream
+            .peer_addr()
+            .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], 0)));
+        let mut stream_reader = crate::stream_reader::StreamReader::new();
+        let mut is_h2 = true;
+        for length in 1..=H2_PREFACE.len() {
+            if stream_reader.peek_slice(&mut server_stream, length).await? != &H2_PREFACE[..length]
+            {
+                is_h2 = false;
+                break;
+            }
+        }
+        let stream = crate::prepend_stream::PrependStream::new(
+            server_stream,
+            stream_reader.unparsed_data_owned(),
+        );
+        let server = self.server.clone();
+        Ok(crate::tcp::tcp_handler::TcpServerSetupResult::Session(
+            Box::pin(async move {
+                if is_h2 {
+                    if let Err(err) = server.serve_h2_stream(stream, peer, false).await {
+                        log::debug!("MASQUE h2c session ended: {err}");
+                    }
+                } else if let Err(err) = server.serve_h1_stream(stream, peer, false).await {
+                    log::debug!("MASQUE plain HTTP/1.1 session ended: {err}");
+                }
+            }),
+        ))
     }
 }

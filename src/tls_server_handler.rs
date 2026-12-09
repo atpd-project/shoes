@@ -237,28 +237,37 @@ impl TcpServerHandler for TlsServerHandler {
                         .await
                     }
                     InnerProtocol::Masque(masque) => {
-                        if let Some(alpn) = tls_stream.alpn_protocol()
-                            && alpn != b"h2"
-                        {
-                            return Err(std::io::Error::new(
-                                std::io::ErrorKind::InvalidData,
-                                format!(
-                                    "MASQUE over TLS requires h2 ALPN, got {}",
-                                    String::from_utf8_lossy(alpn)
-                                ),
-                            ));
-                        }
+                        let use_h2 = match tls_stream.alpn_protocol() {
+                            Some(b"h2") => true,
+                            Some(b"http/1.1") | None => false,
+                            Some(other) => {
+                                return Err(std::io::Error::new(
+                                    std::io::ErrorKind::InvalidData,
+                                    format!(
+                                        "MASQUE over TLS requires h2 or http/1.1 ALPN, got {}",
+                                        String::from_utf8_lossy(other)
+                                    ),
+                                ));
+                            }
+                        };
                         let peer = tls_stream
                             .peer_addr()
                             .unwrap_or_else(|| std::net::SocketAddr::from(([0, 0, 0, 0], 0)));
                         let peer_authenticated_by_mtls = tls_stream.has_peer_certificates();
                         let masque = masque.clone();
                         Ok(TcpServerSetupResult::Session(Box::pin(async move {
-                            if let Err(err) = masque
-                                .serve_h2_stream(tls_stream, peer, peer_authenticated_by_mtls)
+                            if use_h2 {
+                                if let Err(err) = masque
+                                    .serve_h2_stream(tls_stream, peer, peer_authenticated_by_mtls)
+                                    .await
+                                {
+                                    log::debug!("MASQUE H2 session ended: {err}");
+                                }
+                            } else if let Err(err) = masque
+                                .serve_h1_stream(tls_stream, peer, peer_authenticated_by_mtls)
                                 .await
                             {
-                                log::debug!("MASQUE H2 session ended: {err}");
+                                log::debug!("MASQUE H1 session ended: {err}");
                             }
                         })))
                     }

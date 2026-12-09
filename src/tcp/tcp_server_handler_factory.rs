@@ -9,10 +9,10 @@ use crate::anytls::{AnyTlsServerHandler, PaddingFactory};
 use crate::client_proxy_selector::ClientProxySelector;
 use crate::config::{ResolvedClientConfig, ResolvedClientHop};
 use crate::config::{
-    ResolvedGrpcServerConfig, ResolvedHttpUpgradeServerConfig, ResolvedRealityServerConfig, ResolvedRuleConfig,
-    ResolvedServerProxyConfig, ResolvedShadowTlsServerConfig,
-    ResolvedShadowTlsServerHandshakeConfig, ResolvedTlsServerConfig,
-    ResolvedWebsocketServerConfig, ShadowsocksConfig,
+    ResolvedGrpcServerConfig, ResolvedHttpUpgradeServerConfig, ResolvedRealityServerConfig,
+    ResolvedRuleConfig, ResolvedServerProxyConfig, ResolvedShadowTlsServerConfig,
+    ResolvedShadowTlsServerHandshakeConfig, ResolvedTlsServerConfig, ResolvedWebsocketServerConfig,
+    ShadowsocksConfig,
 };
 use crate::http_handler::HttpTcpServerHandler;
 use crate::mixed_handler::MixedTcpServerHandler;
@@ -234,7 +234,11 @@ fn create_handler(
             use crate::snell::v6::SnellV6Mode;
             let v6_mode = (version.as_deref().and_then(SnellVersion::parse)
                 == Some(SnellVersion::V6))
-            .then(|| mode.as_deref().and_then(SnellV6Mode::parse).unwrap_or_default());
+            .then(|| {
+                mode.as_deref()
+                    .and_then(SnellV6Mode::parse)
+                    .unwrap_or_default()
+            });
             let auth = crate::snell::auth::SnellAuth::new(
                 &users,
                 multi_user_authentication.as_deref(),
@@ -421,7 +425,9 @@ fn create_handler(
                     )
                 })
                 .collect::<std::io::Result<Vec<_>>>()?;
-            Box::new(crate::httpupgrade::HttpUpgradeTcpServerHandler::new(server_targets))
+            Box::new(crate::httpupgrade::HttpUpgradeTcpServerHandler::new(
+                server_targets,
+            ))
         }
         ResolvedServerProxyConfig::Grpc { targets } => {
             let server_targets: Vec<crate::grpc::GrpcServerTarget> = targets
@@ -438,7 +444,10 @@ fn create_handler(
                     )
                 })
                 .collect::<std::io::Result<Vec<_>>>()?;
-            Box::new(crate::grpc::GrpcTcpServerHandler::new(server_targets, resolver.clone()))
+            Box::new(crate::grpc::GrpcTcpServerHandler::new(
+                server_targets,
+                resolver.clone(),
+            ))
         }
         ResolvedServerProxyConfig::PortForward { targets } => {
             let targets = targets.into_vec();
@@ -483,11 +492,20 @@ fn create_handler(
                 "NaiveProxy must be used inside a TLS or Reality protocol",
             ));
         }
-        ResolvedServerProxyConfig::Masque(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "MASQUE requires QUIC or TLS transport",
-            ));
+        ResolvedServerProxyConfig::Masque(config) => {
+            if !config.allow_insecure_http {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "MASQUE requires QUIC or TLS transport",
+                ));
+            }
+            Box::new(crate::masque::MasqueTcpServerHandler::new(
+                crate::masque::MasqueServer::new(
+                    config,
+                    client_proxy_selector.clone(),
+                    resolver.clone(),
+                )?,
+            ))
         }
         unknown_config => {
             return Err(std::io::Error::new(
@@ -577,7 +595,7 @@ fn create_tls_server_target(
     } else if matches!(protocol, ResolvedServerProxyConfig::Masque(_))
         && alpn_protocols.is_unspecified()
     {
-        vec!["h2".to_string()]
+        vec!["h2".to_string(), "http/1.1".to_string()]
     } else {
         alpn_protocols.into_vec()
     };

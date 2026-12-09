@@ -1,5 +1,5 @@
-//! Live MASQUE interoperability tests against sing-box >= 1.15 (`http` outbound v2/v3 and
-//! `masque-client` endpoint v2/v3).
+//! Live MASQUE interoperability tests against sing-box >= 1.15 (`http` outbound v1/v2/v3 and
+//! `masque-client` endpoint v1/v2/v3).
 //!
 //! Discovers `sing-box` from `SING_BOX_BIN`, `SHOES_TEST_SING_BOX_BIN`, or `PATH` (`sing-box`),
 //! and cleanly skips if no `sing-box >= 1.15.0` binary is available.
@@ -29,7 +29,9 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn parse_singbox_version(output: &str) -> Option<(u32, u32)> {
-    let first_line = output.lines().find(|line| line.contains("sing-box version"))?;
+    let first_line = output
+        .lines()
+        .find(|line| line.contains("sing-box version"))?;
     let ver_str = first_line.split_whitespace().last()?;
     let core = ver_str.split('-').next()?;
     let mut parts = core.split('.');
@@ -137,7 +139,9 @@ fn write_singbox_config(bin: &Path, config: &str) -> io::Result<TempConfigGuard>
         .output()?;
     if !win_cfg_out.status.success() {
         let _ = std::fs::remove_file(&linux_path);
-        return Err(io::Error::other("wslpath -w failed for temp sing-box config"));
+        return Err(io::Error::other(
+            "wslpath -w failed for temp sing-box config",
+        ));
     }
     let cli_arg = String::from_utf8_lossy(&win_cfg_out.stdout)
         .trim()
@@ -275,11 +279,7 @@ async fn socks5_tcp_connect(
     Ok(stream)
 }
 
-async fn wait_and_exchange_tcp(
-    proxy_ip: &str,
-    proxy_port: u16,
-    target: &str,
-) -> TestResult {
+async fn wait_and_exchange_tcp(proxy_ip: &str, proxy_port: u16, target: &str) -> TestResult {
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         match socks5_tcp_connect(proxy_ip, proxy_port, target).await {
@@ -316,7 +316,9 @@ async fn verify_udp(
 #[tokio::test]
 async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
     let Some(singbox_bin) = find_masque_singbox_binary() else {
-        eprintln!("[SKIP] sing-box >= 1.15.0 not found in SING_BOX_BIN, SHOES_TEST_SING_BOX_BIN, or PATH");
+        eprintln!(
+            "[SKIP] sing-box >= 1.15.0 not found in SING_BOX_BIN, SHOES_TEST_SING_BOX_BIN, or PATH"
+        );
         return Ok(());
     };
 
@@ -378,7 +380,6 @@ async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
                     "default_target": {
                         "cert": cert_pem,
                         "key": key_pem,
-                        "alpn_protocols": ["h2"],
                         "protocol": {
                             "type": "masque",
                             "users": [{"username": "alice", "password": "secret"}],
@@ -396,8 +397,10 @@ async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
 
         let p_http3 = free_tcp_port()?;
         let p_http2 = free_tcp_port()?;
+        let p_http1 = free_tcp_port()?;
         let p_masq3 = free_tcp_port()?;
         let p_masq2 = free_tcp_port()?;
+        let p_masq1 = free_tcp_port()?;
 
         let tls_client = json!({
             "enabled": true,
@@ -410,8 +413,10 @@ async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
             "inbounds": [
                 {"type": "socks", "tag": "in-http3", "listen": sb_listen_ip, "listen_port": p_http3},
                 {"type": "socks", "tag": "in-http2", "listen": sb_listen_ip, "listen_port": p_http2},
+                {"type": "socks", "tag": "in-http1", "listen": sb_listen_ip, "listen_port": p_http1},
                 {"type": "socks", "tag": "in-masq3", "listen": sb_listen_ip, "listen_port": p_masq3},
                 {"type": "socks", "tag": "in-masq2", "listen": sb_listen_ip, "listen_port": p_masq2},
+                {"type": "socks", "tag": "in-masq1", "listen": sb_listen_ip, "listen_port": p_masq1},
             ],
             "outbounds": [
                 {
@@ -426,6 +431,13 @@ async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
                     "server": sb_server_ip, "server_port": h2_port,
                     "username": "alice", "password": "secret",
                     "version": 2, "disable_version_fallback": true,
+                    "tls": tls_client,
+                },
+                {
+                    "type": "http", "tag": "out-http1",
+                    "server": sb_server_ip, "server_port": h2_port,
+                    "username": "alice", "password": "secret",
+                    "version": 1, "disable_version_fallback": true,
                     "tls": tls_client,
                 },
             ],
@@ -446,13 +458,23 @@ async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
                     "system": false,
                     "tls": tls_client,
                 },
+                {
+                    "type": "masque-client", "tag": "ep-masq1",
+                    "server": sb_server_ip, "server_port": h2_port,
+                    "username": "alice", "password": "secret",
+                    "version": 1, "disable_version_fallback": true,
+                    "system": false,
+                    "tls": tls_client,
+                },
             ],
             "route": {
                 "rules": [
                     {"inbound": ["in-http3"], "action": "route", "outbound": "out-http3"},
                     {"inbound": ["in-http2"], "action": "route", "outbound": "out-http2"},
+                    {"inbound": ["in-http1"], "action": "route", "outbound": "out-http1"},
                     {"inbound": ["in-masq3"], "action": "route", "outbound": "ep-masq3"},
                     {"inbound": ["in-masq2"], "action": "route", "outbound": "ep-masq2"},
+                    {"inbound": ["in-masq1"], "action": "route", "outbound": "ep-masq1"},
                 ]
             }
         });
@@ -467,16 +489,18 @@ async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
         let _sb_guard = ProcessGuard::new(child, "sing-box");
 
         let client_addr: IpAddr = client_ip.parse()?;
-        for port in [p_http3, p_http2, p_masq3, p_masq2] {
+        for port in [p_http3, p_http2, p_http1, p_masq3, p_masq2, p_masq1] {
             wait_tcp_ready(SocketAddr::new(client_addr, port), Duration::from_secs(10)).await?;
         }
 
-        // Verify TCP + UDP across all 4 modes.
+        // Verify TCP + UDP across all 6 modes.
         let cases: &[(&str, u16, &[usize])] = &[
             ("http v3", p_http3, &[1, 1100]),
             ("http v2", p_http2, &[1, 1100, 4096]),
+            ("http v1", p_http1, &[1, 1100, 4096]),
             ("masque-client v3", p_masq3, &[1, 1100]),
             ("masque-client v2", p_masq2, &[1, 1100]),
+            ("masque-client v1", p_masq1, &[1, 1100]),
         ];
         for &(label, port, udp_sizes) in cases {
             wait_and_exchange_tcp(&client_ip, port, &tcp_target)

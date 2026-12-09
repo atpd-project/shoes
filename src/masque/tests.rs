@@ -22,7 +22,9 @@ fn basic_header(user: &str, pass: &str) -> HeaderValue {
     HeaderValue::from_str(&format!("Basic {encoded}")).unwrap()
 }
 
-fn direct_selector(resolver: &Arc<dyn Resolver>) -> Arc<crate::client_proxy_selector::ClientProxySelector> {
+fn direct_selector(
+    resolver: &Arc<dyn Resolver>,
+) -> Arc<crate::client_proxy_selector::ClientProxySelector> {
     Arc::new(create_test_selector(vec![ResolvedRuleConfig::default()], resolver.clone()).unwrap())
 }
 
@@ -50,7 +52,10 @@ async fn auth_plaintext_proxy_authorization_and_non_connect_ip_rules() {
     let auth = MasqueAuth::from_users(&users, false).unwrap();
 
     let mut headers = HeaderMap::new();
-    headers.insert(header::PROXY_AUTHORIZATION, basic_header("alice", "secret:password"));
+    headers.insert(
+        header::PROXY_AUTHORIZATION,
+        basic_header("alice", "secret:password"),
+    );
     assert_eq!(
         auth.verify_headers(&headers, false, false).await,
         Ok(Some("alice".to_string()))
@@ -58,8 +63,14 @@ async fn auth_plaintext_proxy_authorization_and_non_connect_ip_rules() {
 
     // Authorization header alone is rejected when allow_authorization == false.
     let mut auth_only = HeaderMap::new();
-    auth_only.insert(header::AUTHORIZATION, basic_header("alice", "secret:password"));
-    let err = auth.verify_headers(&auth_only, false, false).await.unwrap_err();
+    auth_only.insert(
+        header::AUTHORIZATION,
+        basic_header("alice", "secret:password"),
+    );
+    let err = auth
+        .verify_headers(&auth_only, false, false)
+        .await
+        .unwrap_err();
     assert_eq!(err.status_code(), StatusCode::PROXY_AUTHENTICATION_REQUIRED);
     let resp = err.into_response();
     assert_eq!(
@@ -85,7 +96,10 @@ async fn auth_connect_ip_accepts_authorization_and_rejects_both_headers() {
 
     // RFC 9484 Section 11: both Proxy-Authorization and Authorization present must reject.
     headers.insert(header::PROXY_AUTHORIZATION, basic_header("alice", "secret"));
-    let err = auth.verify_headers(&headers, true, false).await.unwrap_err();
+    let err = auth
+        .verify_headers(&headers, true, false)
+        .await
+        .unwrap_err();
     assert_eq!(err.status_code(), StatusCode::PROXY_AUTHENTICATION_REQUIRED);
 }
 
@@ -143,7 +157,10 @@ async fn auth_rejects_malformed_wrong_and_non_ascii_without_panicking() {
             },
             {
                 let mut h = HeaderMap::new();
-                h.insert(header::PROXY_AUTHORIZATION, HeaderValue::from_static("Bearer token"));
+                h.insert(
+                    header::PROXY_AUTHORIZATION,
+                    HeaderValue::from_static("Bearer token"),
+                );
                 h
             },
             {
@@ -155,7 +172,10 @@ async fn auth_rejects_malformed_wrong_and_non_ascii_without_panicking() {
         ];
 
         for headers in cases {
-            let err = auth.verify_headers(&headers, false, false).await.unwrap_err();
+            let err = auth
+                .verify_headers(&headers, false, false)
+                .await
+                .unwrap_err();
             assert_eq!(err.status_code(), expected_status);
             let resp = err.into_response();
             assert_eq!(resp.status(), expected_status);
@@ -190,7 +210,10 @@ async fn auth_argon2id_hash_verification() {
     let auth = MasqueAuth::from_users(&users, true).unwrap();
 
     let mut ok_headers = HeaderMap::new();
-    ok_headers.insert(header::PROXY_AUTHORIZATION, basic_header("alice", "hunter2"));
+    ok_headers.insert(
+        header::PROXY_AUTHORIZATION,
+        basic_header("alice", "hunter2"),
+    );
     assert_eq!(
         auth.verify_headers(&ok_headers, false, false).await,
         Ok(Some("alice".to_string()))
@@ -199,7 +222,8 @@ async fn auth_argon2id_hash_verification() {
     let mut bad_headers = HeaderMap::new();
     bad_headers.insert(header::PROXY_AUTHORIZATION, basic_header("alice", "wrong"));
     assert_eq!(
-        auth.verify_headers(&bad_headers, false, false).await
+        auth.verify_headers(&bad_headers, false, false)
+            .await
             .unwrap_err()
             .status_code(),
         StatusCode::NOT_FOUND
@@ -219,7 +243,10 @@ async fn auth_argon2id_hash_verification() {
             username: "alice".into(),
             password: bad_phc.into(),
         }];
-        assert!(MasqueAuth::from_users(&invalid_phc, true).is_err(), "{bad_phc}");
+        assert!(
+            MasqueAuth::from_users(&invalid_phc, true).is_err(),
+            "{bad_phc}"
+        );
     }
 
     // High-cost valid PHC must validate structurally without running the KDF at startup.
@@ -236,7 +263,8 @@ async fn auth_mtls_only_mode() {
     let headers = HeaderMap::new();
     assert_eq!(auth.verify_headers(&headers, false, true).await, Ok(None));
     assert_eq!(
-        auth.verify_headers(&headers, false, false).await
+        auth.verify_headers(&headers, false, false)
+            .await
             .unwrap_err()
             .status_code(),
         StatusCode::PROXY_AUTHENTICATION_REQUIRED
@@ -303,7 +331,11 @@ async fn h3_connect_relays_tcp_echo_and_advertises_settings() {
         ));
         let mut client_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         client_ep.set_default_client_config(quic_client_cfg);
-        let quic_conn = client_ep.connect(server_addr, "localhost").unwrap().await.unwrap();
+        let quic_conn = client_ep
+            .connect(server_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap();
 
         let (mut driver, mut send_req) = h3::client::builder()
             .enable_extended_connect(true)
@@ -325,9 +357,15 @@ async fn h3_connect_relays_tcp_echo_and_advertises_settings() {
         let mut unauth_stream = send_req.send_request(unauth_req).await.unwrap();
         unauth_stream.finish().await.unwrap();
         let unauth_resp = unauth_stream.recv_response().await.unwrap();
-        assert_eq!(unauth_resp.status(), StatusCode::PROXY_AUTHENTICATION_REQUIRED);
         assert_eq!(
-            unauth_resp.headers().get(header::PROXY_AUTHENTICATE).unwrap(),
+            unauth_resp.status(),
+            StatusCode::PROXY_AUTHENTICATION_REQUIRED
+        );
+        assert_eq!(
+            unauth_resp
+                .headers()
+                .get(header::PROXY_AUTHENTICATE)
+                .unwrap(),
             "Basic realm=\"shoes\""
         );
 
@@ -358,7 +396,10 @@ async fn h3_connect_relays_tcp_echo_and_advertises_settings() {
         let resp = stream.recv_response().await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
-        stream.send_data(Bytes::from_static(b"hello masque h3")).await.unwrap();
+        stream
+            .send_data(Bytes::from_static(b"hello masque h3"))
+            .await
+            .unwrap();
         stream.finish().await.unwrap();
 
         let mut received = Vec::new();
@@ -448,7 +489,10 @@ async fn h2_connect_relays_tcp_echo_and_advertises_extended_connect() {
         while let Some(chunk) = recv_stream.data().await {
             let bytes = chunk.unwrap();
             received.extend_from_slice(&bytes);
-            recv_stream.flow_control().release_capacity(bytes.len()).unwrap();
+            recv_stream
+                .flow_control()
+                .release_capacity(bytes.len())
+                .unwrap();
         }
         assert_eq!(received, b"hello masque h2");
 
@@ -487,14 +531,17 @@ async fn tls_masque_handler_supports_mtls_without_users() {
             }
         });
         let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
-        let handler =
-            crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(protocol, &selector, &resolver, None)
-                .unwrap();
+        let handler = crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+            protocol, &selector, &resolver, None,
+        )
+        .unwrap();
 
         let (client_io, server_io) = tokio::io::duplex(16384);
         let server_task = tokio::spawn(async move {
-            let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) =
-                handler.setup_server_stream(Box::new(server_io)).await.unwrap()
+            let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) = handler
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap()
             else {
                 panic!("expected Session");
             };
@@ -523,7 +570,10 @@ async fn tls_masque_handler_supports_mtls_without_users() {
             .connect("localhost".try_into().unwrap(), client_io)
             .await
             .unwrap();
-        assert_eq!(tls_client.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+        assert_eq!(
+            tls_client.get_ref().1.alpn_protocol(),
+            Some(b"h2".as_slice())
+        );
 
         let (mut send_req, conn) = h2::client::handshake(tls_client).await.unwrap();
         let driver = tokio::spawn(async move {
@@ -547,7 +597,10 @@ async fn tls_masque_handler_supports_mtls_without_users() {
         while let Some(chunk) = recv_stream.data().await {
             let bytes = chunk.unwrap();
             received.extend_from_slice(&bytes);
-            recv_stream.flow_control().release_capacity(bytes.len()).unwrap();
+            recv_stream
+                .flow_control()
+                .release_capacity(bytes.len())
+                .unwrap();
         }
         assert_eq!(received, b"mtls ok");
 
@@ -631,7 +684,11 @@ async fn h3_mtls_only_mode_accepts_verified_client_cert() {
         ));
         let mut client_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         client_ep.set_default_client_config(quic_client_cfg);
-        let quic_conn = client_ep.connect(server_addr, "localhost").unwrap().await.unwrap();
+        let quic_conn = client_ep
+            .connect(server_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap();
 
         let (mut driver, mut send_req) = h3::client::builder()
             .enable_extended_connect(true)
@@ -652,7 +709,10 @@ async fn h3_mtls_only_mode_accepts_verified_client_cert() {
         let resp = stream.recv_response().await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
-        stream.send_data(Bytes::from_static(b"h3 mtls ok")).await.unwrap();
+        stream
+            .send_data(Bytes::from_static(b"h3 mtls ok"))
+            .await
+            .unwrap();
         stream.finish().await.unwrap();
         let mut received = Vec::new();
         while let Some(mut chunk) = stream.recv_data().await.unwrap() {
@@ -734,7 +794,11 @@ async fn spawn_h3_masque_pair(
     ));
     let mut client_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
     client_ep.set_default_client_config(quic_client_cfg);
-    let quic_conn = client_ep.connect(server_addr, "localhost").unwrap().await.unwrap();
+    let quic_conn = client_ep
+        .connect(server_addr, "localhost")
+        .unwrap()
+        .await
+        .unwrap();
 
     let (driver, send_req) = h3::client::builder()
         .enable_extended_connect(true)
@@ -748,8 +812,10 @@ async fn spawn_h3_masque_pair(
 
 #[tokio::test]
 async fn h3_connect_udp_relays_datagrams_and_capsules() {
+    use super::wire::{
+        Capsule, decode_context0_datagram, encode_capsule, encode_context0_datagram,
+    };
     use h3_datagram::datagram_handler::HandleDatagramsExt;
-    use super::wire::{Capsule, decode_context0_datagram, encode_capsule, encode_context0_datagram};
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let (udp_addr, udp_handle) = spawn_udp_echo().await;
@@ -798,9 +864,9 @@ async fn h3_connect_udp_relays_datagrams_and_capsules() {
 
         // Also verify Capsule::Datagram on the H3 request stream works.
         stream
-            .send_data(encode_capsule(&Capsule::Datagram(encode_context0_datagram(
-                b"hello h3 capsule",
-            ))))
+            .send_data(encode_capsule(&Capsule::Datagram(
+                encode_context0_datagram(b"hello h3 capsule"),
+            )))
             .await
             .unwrap();
         let reply = dgram_reader.read_datagram().await.unwrap();
@@ -887,14 +953,18 @@ async fn h2_connect_udp_relays_datagrams_via_capsules() {
             let received = loop {
                 if let Some(cap) = decoder.next_capsule().unwrap() {
                     if let Capsule::Datagram(payload) = cap
-                        && let Some(udp) = decode_context0_datagram(payload).unwrap() {
-                            break udp;
-                        }
+                        && let Some(udp) = decode_context0_datagram(payload).unwrap()
+                    {
+                        break udp;
+                    }
                     continue;
                 }
                 let chunk = recv_stream.data().await.unwrap().unwrap();
                 decoder.feed(&chunk);
-                recv_stream.flow_control().release_capacity(chunk.len()).unwrap();
+                recv_stream
+                    .flow_control()
+                    .release_capacity(chunk.len())
+                    .unwrap();
             };
             assert_eq!(received.as_ref(), msg);
         }
@@ -916,9 +986,9 @@ async fn h2_connect_udp_relays_datagrams_via_capsules() {
 
 #[tokio::test]
 async fn h3_unknown_stream_datagram_does_not_disrupt_sibling_streams() {
+    use super::wire::{decode_context0_datagram, encode_context0_datagram};
     use h3::quic::StreamId;
     use h3_datagram::datagram_handler::HandleDatagramsExt;
-    use super::wire::{decode_context0_datagram, encode_context0_datagram};
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let (tcp_addr, tcp_handle) = spawn_tcp_echo().await;
@@ -962,8 +1032,14 @@ async fn h3_unknown_stream_datagram_does_not_disrupt_sibling_streams() {
             let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
         });
 
-        assert_eq!(udp_stream.recv_response().await.unwrap().status(), StatusCode::OK);
-        assert_eq!(tcp_stream.recv_response().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            udp_stream.recv_response().await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            tcp_stream.recv_response().await.unwrap().status(),
+            StatusCode::OK
+        );
 
         // Send an orphan datagram for an unknown StreamId and a non-zero Context ID datagram.
         unknown_dgram_sender
@@ -1067,7 +1143,9 @@ async fn connect_udp_rejects_disabled_malformed_and_non_matching_requests() {
         let (client_io, server_io) = tokio::io::duplex(16384);
         let peer: SocketAddr = "127.0.0.1:44446".parse().unwrap();
         let server_task = tokio::spawn(async move {
-            let _ = masque_disabled.serve_h2_stream(server_io, peer, false).await;
+            let _ = masque_disabled
+                .serve_h2_stream(server_io, peer, false)
+                .await;
         });
         let (mut send_req, conn) = h2::client::handshake(client_io).await.unwrap();
         let h2_driver = tokio::spawn(async move {
@@ -1228,9 +1306,11 @@ fn make_ipv4_udp_packet(
 
 #[test]
 fn address_pool_reserves_gateway_network_broadcast_rolls_back_and_reclaims() {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use super::ip_pool::{AddressPool, IpRangeSet, IpSessionRegistry, ip_in_networks, routes_contain};
+    use super::ip_pool::{
+        AddressPool, IpRangeSet, IpSessionRegistry, ip_in_networks, routes_contain,
+    };
     use super::wire::AddressRange;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     let v4_net: ipnetwork::IpNetwork = "10.0.0.1/29".parse().unwrap();
     let v6_net: ipnetwork::IpNetwork = "fd00::1/126".parse().unwrap();
@@ -1315,9 +1395,9 @@ fn address_pool_reserves_gateway_network_broadcast_rolls_back_and_reclaims() {
 
 #[tokio::test]
 async fn connect_ip_engine_spoofed_source_and_disallowed_route_emit_icmp_errors() {
-    use std::net::{IpAddr, Ipv4Addr};
     use super::connect_ip::MasqueIpEngine;
     use super::wire::{AddressRange, inspect_ip_packet};
+    use std::net::{IpAddr, Ipv4Addr};
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
@@ -1453,10 +1533,17 @@ async fn connect_ip_lease_drop_closes_flows_and_prefers_fresh_addresses() {
         let closed = engine.flow_token(ip1).expect("live session owns its flows");
         drop(lease1);
         assert!(closed.is_cancelled(), "TCP flows must end with the session");
-        assert!(engine.flow_token(ip1).is_none(), "no new flows for a released address");
+        assert!(
+            engine.flow_token(ip1).is_none(),
+            "no new flows for a released address"
+        );
 
         let lease2 = engine.open_session("bob", routes).unwrap();
-        assert_ne!(lease2.assigned_ips()[0], ip1, "a fresh address is used before a released one");
+        assert_ne!(
+            lease2.assigned_ips()[0],
+            ip1,
+            "a fresh address is used before a released one"
+        );
     })
     .await
     .unwrap();
@@ -1464,9 +1551,9 @@ async fn connect_ip_lease_drop_closes_flows_and_prefers_fresh_addresses() {
 
 #[tokio::test]
 async fn connect_ip_limits_sessions_per_user_and_peer_routing_is_opt_in() {
-    use std::net::IpAddr;
     use super::connect_ip::MasqueIpEngine;
     use super::wire::inspect_ip_packet;
+    use std::net::IpAddr;
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
@@ -1488,8 +1575,12 @@ async fn connect_ip_limits_sessions_per_user_and_peer_routing_is_opt_in() {
         assert!(engine.open_session("alice", routes.clone()).is_ok());
 
         // Default routes do not cover the tunnel explicitly, so alice cannot reach bob directly.
-        let IpAddr::V4(src) = alice[0].assigned_ips()[0] else { panic!() };
-        let IpAddr::V4(dst) = bob.assigned_ips()[0] else { panic!() };
+        let IpAddr::V4(src) = alice[0].assigned_ips()[0] else {
+            panic!()
+        };
+        let IpAddr::V4(dst) = bob.assigned_ips()[0] else {
+            panic!()
+        };
         let pkt = make_ipv4_udp_packet(src, 1111, dst, 2222, 64, b"blocked");
         engine.handle_inbound_packet(&alice[0], &pkt).await;
         let icmp = tokio::time::timeout(Duration::from_secs(1), alice[0].recv())
@@ -1512,9 +1603,9 @@ async fn connect_ip_limits_sessions_per_user_and_peer_routing_is_opt_in() {
 
 #[tokio::test]
 async fn connect_ip_peer_to_peer_routing_and_ttl_expiry() {
-    use std::net::{IpAddr, Ipv4Addr};
     use super::connect_ip::MasqueIpEngine;
     use super::wire::inspect_ip_packet;
+    use std::net::{IpAddr, Ipv4Addr};
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
@@ -1533,7 +1624,11 @@ async fn connect_ip_peer_to_peer_routing_and_ttl_expiry() {
         let mut lease_b = engine.open_session("test", routes).unwrap();
         assert_ne!(lease_a.session_id(), lease_b.session_id());
         assert_eq!(engine.mtu(), 1280);
-        assert!(engine.pool().is_server_address(IpAddr::V4(Ipv4Addr::new(10, 22, 0, 1))));
+        assert!(
+            engine
+                .pool()
+                .is_server_address(IpAddr::V4(Ipv4Addr::new(10, 22, 0, 1)))
+        );
         assert!(!lease_a.advertised_routes().is_empty());
 
         assert!(!lease_a.tx().is_closed());
@@ -1565,7 +1660,7 @@ async fn connect_ip_peer_to_peer_routing_and_ttl_expiry() {
         assert_eq!(meta.dst, IpAddr::V4(ip_a));
         assert_eq!(meta.proto, 1);
         assert_eq!(icmp[20], 11); // Time Exceeded
-        assert_eq!(icmp[21], 0);  // Hop Limit / TTL Exceeded
+        assert_eq!(icmp[21], 0); // Hop Limit / TTL Exceeded
         assert!(rx_b.try_recv().is_err());
     })
     .await
@@ -1574,8 +1669,8 @@ async fn connect_ip_peer_to_peer_routing_and_ttl_expiry() {
 
 #[tokio::test]
 async fn connect_ip_udp_echo_via_packet_stack_and_tun_udp_manager() {
-    use std::net::IpAddr;
     use super::wire::inspect_ip_packet;
+    use std::net::IpAddr;
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let (udp_addr, udp_handle) = spawn_udp_echo().await;
@@ -1600,7 +1695,9 @@ async fn connect_ip_udp_echo_via_packet_stack_and_tun_udp_manager() {
             resolver,
         )
         .unwrap();
-        let engine = server.ip_engine().expect("ip_enabled must initialize ip_engine");
+        let engine = server
+            .ip_engine()
+            .expect("ip_enabled must initialize ip_engine");
         let mut lease = engine
             .open_session("test", engine.default_advertised_routes().to_vec())
             .unwrap();
@@ -1687,12 +1784,12 @@ fn make_ipv4_tcp_packet(
 
 #[tokio::test]
 async fn h3_connect_ip_handshake_and_udp_roundtrip() {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use h3_datagram::datagram_handler::HandleDatagramsExt;
     use super::wire::{
         AssignedAddress, Capsule, CapsuleDecoder, decode_context0_datagram, encode_capsule,
         encode_context0_datagram, inspect_ip_packet,
     };
+    use h3_datagram::datagram_handler::HandleDatagramsExt;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let (udp_addr, udp_handle) = spawn_udp_echo().await;
@@ -1816,7 +1913,9 @@ async fn h3_connect_ip_handshake_and_udp_roundtrip() {
 
         let reply = dgram_reader.read_datagram().await.unwrap();
         assert_eq!(reply.stream_id(), stream_id);
-        let reply_pkt = decode_context0_datagram(reply.into_payload()).unwrap().unwrap();
+        let reply_pkt = decode_context0_datagram(reply.into_payload())
+            .unwrap()
+            .unwrap();
         let meta = inspect_ip_packet(&reply_pkt).unwrap();
         assert_eq!(meta.src, IpAddr::V4(target_ip));
         assert_eq!(meta.dst, IpAddr::V4(client_ip));
@@ -1836,11 +1935,11 @@ async fn h3_connect_ip_handshake_and_udp_roundtrip() {
 
 #[tokio::test]
 async fn h2_connect_ip_handshake_and_tcp_roundtrip() {
-    use std::net::{IpAddr, Ipv4Addr};
     use super::wire::{
         AssignedAddress, Capsule, CapsuleDecoder, decode_context0_datagram, encode_capsule,
         encode_context0_datagram, inspect_ip_packet,
     };
+    use std::net::{IpAddr, Ipv4Addr};
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let (echo_addr, echo_handle) = spawn_tcp_echo().await;
@@ -1864,17 +1963,16 @@ async fn h2_connect_ip_handshake_and_tcp_roundtrip() {
         });
         let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
         let handler = crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
-            protocol,
-            &selector,
-            &resolver,
-            None,
+            protocol, &selector, &resolver, None,
         )
         .unwrap();
 
         let (client_io, server_io) = tokio::io::duplex(65536);
         let server_task = tokio::spawn(async move {
-            let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) =
-                handler.setup_server_stream(Box::new(server_io)).await.unwrap()
+            let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) = handler
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap()
             else {
                 panic!("expected Session");
             };
@@ -1900,7 +1998,10 @@ async fn h2_connect_ip_handshake_and_tcp_roundtrip() {
             .connect("localhost".try_into().unwrap(), client_io)
             .await
             .unwrap();
-        assert_eq!(tls_client.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+        assert_eq!(
+            tls_client.get_ref().1.alpn_protocol(),
+            Some(b"h2".as_slice())
+        );
 
         let (mut send_req, conn) = h2::client::handshake(tls_client).await.unwrap();
         let driver = tokio::spawn(async move {
@@ -2004,13 +2105,15 @@ async fn h2_connect_ip_handshake_and_tcp_roundtrip() {
             .unwrap();
 
         let syn_ack = loop {
-            if let Capsule::Datagram(payload) = next_h2_capsule(&mut recv_stream, &mut decoder).await
-                && let Some(pkt) = decode_context0_datagram(payload).unwrap() {
-                    let meta = inspect_ip_packet(&pkt).unwrap();
-                    if meta.proto == 6 && (pkt[33] & 0x12) == 0x12 {
-                        break pkt;
-                    }
+            if let Capsule::Datagram(payload) =
+                next_h2_capsule(&mut recv_stream, &mut decoder).await
+                && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+            {
+                let meta = inspect_ip_packet(&pkt).unwrap();
+                if meta.proto == 6 && (pkt[33] & 0x12) == 0x12 {
+                    break pkt;
                 }
+            }
         };
         let server_isn = u32::from_be_bytes(syn_ack[24..28].try_into().unwrap());
         let server_ack = u32::from_be_bytes(syn_ack[28..32].try_into().unwrap());
@@ -2037,17 +2140,19 @@ async fn h2_connect_ip_handshake_and_tcp_roundtrip() {
 
         let mut echoed = Vec::new();
         while echoed.len() < msg.len() {
-            if let Capsule::Datagram(payload) = next_h2_capsule(&mut recv_stream, &mut decoder).await
-                && let Some(pkt) = decode_context0_datagram(payload).unwrap() {
-                    let meta = inspect_ip_packet(&pkt).unwrap();
-                    if meta.proto == 6 {
-                        let ihl = usize::from(pkt[0] & 0x0f) * 4;
-                        let tcp_hdr_len = usize::from(pkt[ihl + 12] >> 4) * 4;
-                        let total_len = usize::from(u16::from_be_bytes([pkt[2], pkt[3]]));
-                        let data = &pkt[ihl + tcp_hdr_len..total_len];
-                        echoed.extend_from_slice(data);
-                    }
+            if let Capsule::Datagram(payload) =
+                next_h2_capsule(&mut recv_stream, &mut decoder).await
+                && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+            {
+                let meta = inspect_ip_packet(&pkt).unwrap();
+                if meta.proto == 6 {
+                    let ihl = usize::from(pkt[0] & 0x0f) * 4;
+                    let tcp_hdr_len = usize::from(pkt[ihl + 12] >> 4) * 4;
+                    let total_len = usize::from(u16::from_be_bytes([pkt[2], pkt[3]]));
+                    let data = &pkt[ihl + tcp_hdr_len..total_len];
+                    echoed.extend_from_slice(data);
                 }
+            }
         }
         assert_eq!(echoed, msg);
 
@@ -2177,7 +2282,9 @@ async fn connect_ip_rejects_disabled_exhausted_and_unroutable_targets() {
         );
         let (client_io, server_io) = tokio::io::duplex(16384);
         let server_task = tokio::spawn(async move {
-            let _ = masque_disabled.serve_h2_stream(server_io, peer, false).await;
+            let _ = masque_disabled
+                .serve_h2_stream(server_io, peer, false)
+                .await;
         });
         let (mut send_req, conn) = h2::client::handshake(client_io).await.unwrap();
         let h2_driver = tokio::spawn(async move {
@@ -2344,9 +2451,9 @@ async fn connect_ip_rejects_disabled_exhausted_and_unroutable_targets() {
 
 #[tokio::test]
 async fn connect_ip_ipv6_128_target_and_route_advertisement() {
-    use std::net::{IpAddr, Ipv6Addr};
     use super::ip_pool::networks_to_address_ranges;
     use super::wire::{AddressRange, AssignedAddress, Capsule, CapsuleDecoder, encode_capsule};
+    use std::net::{IpAddr, Ipv6Addr};
 
     #[derive(Debug)]
     struct V6DnsResolver;
@@ -2415,10 +2522,7 @@ async fn connect_ip_ipv6_128_target_and_route_advertisement() {
             let _ = conn.await;
         });
 
-        async fn next_capsule(
-            recv: &mut h2::RecvStream,
-            decoder: &mut CapsuleDecoder,
-        ) -> Capsule {
+        async fn next_capsule(recv: &mut h2::RecvStream, decoder: &mut CapsuleDecoder) -> Capsule {
             loop {
                 if let Some(cap) = decoder.next_capsule().unwrap() {
                     return cap;
@@ -2550,11 +2654,11 @@ async fn connect_ip_ipv6_128_target_and_route_advertisement() {
 
 #[tokio::test]
 async fn connect_ip_ignores_client_route_advertisement_and_blocks_spoofing_and_hijack() {
-    use std::net::{IpAddr, Ipv4Addr};
     use super::wire::{
         AddressRange, Capsule, CapsuleDecoder, decode_context0_datagram, encode_capsule,
         encode_context0_datagram, inspect_ip_packet,
     };
+    use std::net::{IpAddr, Ipv4Addr};
 
     tokio::time::timeout(Duration::from_secs(10), async {
         let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
@@ -2589,10 +2693,7 @@ async fn connect_ip_ignores_client_route_advertisement_and_blocks_spoofing_and_h
             let _ = conn.await;
         });
 
-        async fn next_capsule(
-            recv: &mut h2::RecvStream,
-            decoder: &mut CapsuleDecoder,
-        ) -> Capsule {
+        async fn next_capsule(recv: &mut h2::RecvStream, decoder: &mut CapsuleDecoder) -> Capsule {
             loop {
                 if let Some(cap) = decoder.next_capsule().unwrap() {
                     return cap;
@@ -2674,9 +2775,10 @@ async fn connect_ip_ignores_client_route_advertisement_and_blocks_spoofing_and_h
 
         let icmp = loop {
             if let Capsule::Datagram(payload) = next_capsule(&mut recv_b, &mut dec_b).await
-                && let Some(pkt) = decode_context0_datagram(payload).unwrap() {
-                    break pkt;
-                }
+                && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+            {
+                break pkt;
+            }
         };
         let meta = inspect_ip_packet(&icmp).unwrap();
         assert_eq!(meta.proto, 1);
@@ -2708,9 +2810,10 @@ async fn connect_ip_ignores_client_route_advertisement_and_blocks_spoofing_and_h
 
         let delivered_to_a = loop {
             if let Capsule::Datagram(payload) = next_capsule(&mut recv_a, &mut dec_a).await
-                && let Some(pkt) = decode_context0_datagram(payload).unwrap() {
-                    break pkt;
-                }
+                && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+            {
+                break pkt;
+            }
         };
         let delivered_meta = inspect_ip_packet(&delivered_to_a).unwrap();
         assert_eq!(delivered_meta.src, IpAddr::V4(ip_c));
@@ -2823,7 +2926,11 @@ async fn h3_serve_does_not_deadlock_when_connection_closes_while_request_awaits_
         ));
         let mut client_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         client_ep.set_default_client_config(quic_client_cfg);
-        let quic_conn = client_ep.connect(server_addr, "localhost").unwrap().await.unwrap();
+        let quic_conn = client_ep
+            .connect(server_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap();
         let close_handle = quic_conn.clone();
 
         let (mut driver, mut send_req): (
@@ -2887,7 +2994,10 @@ async fn h3_shutdown_drain_unblocks_pending_acquire_sender() {
         let task_hub = hub.clone();
         requests.spawn(async move {
             let _ = started_tx.send(());
-            let err = match task_hub.acquire_sender(StreamId::try_from(0).unwrap()).await {
+            let err = match task_hub
+                .acquire_sender(StreamId::try_from(0).unwrap())
+                .await
+            {
                 Ok(_) => panic!("acquire_sender must fail once H3 hub shuts down"),
                 Err(err) => err,
             };
@@ -2978,7 +3088,11 @@ async fn h3_send_data_with_timeout_fails_when_peer_stalls_flow_control() {
         quic_client_cfg.transport_config(Arc::new(transport));
         let mut client_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         client_ep.set_default_client_config(quic_client_cfg);
-        let quic_conn = client_ep.connect(server_addr, "localhost").unwrap().await.unwrap();
+        let quic_conn = client_ep
+            .connect(server_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap();
 
         let (mut driver, mut send_req): (
             h3::client::Connection<h3_quinn::Connection, Bytes>,
@@ -3007,6 +3121,706 @@ async fn h3_send_data_with_timeout_fails_when_peer_stalls_flow_control() {
         drop((req_stream, send_req));
         let _ = driver_task.await;
         let _ = server_task.await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn read_h1_head<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> String {
+    use tokio::io::AsyncReadExt;
+
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let byte = reader.read_u8().await.unwrap();
+        head.push(byte);
+        assert!(head.len() < 16 * 1024, "HTTP/1.1 header too large");
+    }
+    String::from_utf8(head).unwrap()
+}
+
+async fn next_h1_capsule<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    decoder: &mut super::wire::CapsuleDecoder,
+) -> super::wire::Capsule {
+    use tokio::io::AsyncReadExt;
+
+    let mut buf = [0u8; 4096];
+    loop {
+        if let Some(cap) = decoder.next_capsule().unwrap() {
+            return cap;
+        }
+        let n = reader.read(&mut buf).await.unwrap();
+        assert!(n > 0, "unexpected EOF waiting for H1 capsule");
+        decoder.feed(&buf[..n]);
+    }
+}
+
+#[tokio::test]
+async fn h1_connect_auth_retry_and_tcp_echo() {
+    use tokio::io::AsyncReadExt;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (echo_addr, echo_handle) = spawn_tcp_echo().await;
+        let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
+        let selector = direct_selector(&resolver);
+        let masque = Arc::new(
+            MasqueServer::new(
+                MasqueServerConfig {
+                    users: NoneOrSome::One(MasqueUserConfig {
+                        username: "alice".into(),
+                        password: "secret".into(),
+                    }),
+                    stealth_404: false,
+                    ..Default::default()
+                },
+                selector,
+                resolver,
+            )
+            .unwrap(),
+        );
+
+        let (client_io, server_io) = tokio::io::duplex(16384);
+        let peer: SocketAddr = "127.0.0.1:44446".parse().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = masque.serve_h1_stream(server_io, peer, false).await;
+        });
+
+        let mut client_io = client_io;
+        client_io
+            .write_all(format!("CONNECT {echo_addr} HTTP/1.1\r\nHost: {echo_addr}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let unauth_head = read_h1_head(&mut client_io).await;
+        assert!(unauth_head.starts_with("HTTP/1.1 407 "), "{unauth_head}");
+        assert!(
+            unauth_head
+                .to_ascii_lowercase()
+                .contains("proxy-authenticate: basic realm=\"shoes\""),
+            "{unauth_head}"
+        );
+
+        let auth = basic_header("alice", "secret");
+        let auth_val = auth.to_str().unwrap();
+        let pipelined_msg = b"hello h1 masque connect";
+        let mut req_and_data = format!(
+            "CONNECT {echo_addr} HTTP/1.1\r\nHost: {echo_addr}\r\nProxy-Authorization: {auth_val}\r\n\r\n"
+        )
+        .into_bytes();
+        req_and_data.extend_from_slice(pipelined_msg);
+        client_io.write_all(&req_and_data).await.unwrap();
+
+        let ok_head = read_h1_head(&mut client_io).await;
+        assert!(ok_head.starts_with("HTTP/1.1 200 "), "{ok_head}");
+
+        client_io.shutdown().await.unwrap();
+        let mut echoed = Vec::new();
+        client_io.read_to_end(&mut echoed).await.unwrap();
+        assert_eq!(echoed, pipelined_msg);
+
+        let _ = server_task.await;
+        echo_handle.abort();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn h1_connect_udp_upgrade_validation_and_datagrams() {
+    use super::wire::{
+        Capsule, CapsuleDecoder, decode_context0_datagram, encode_capsule, encode_context0_datagram,
+    };
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (udp_addr, udp_handle) = spawn_udp_echo().await;
+        let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
+        let selector = direct_selector(&resolver);
+        let masque = Arc::new(
+            MasqueServer::new(
+                MasqueServerConfig {
+                    users: NoneOrSome::One(MasqueUserConfig {
+                        username: "alice".into(),
+                        password: "secret".into(),
+                    }),
+                    stealth_404: false,
+                    ..Default::default()
+                },
+                selector,
+                resolver,
+            )
+            .unwrap(),
+        );
+
+        let (client_io, server_io) = tokio::io::duplex(16384);
+        let peer: SocketAddr = "127.0.0.1:44447".parse().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = masque.serve_h1_stream(server_io, peer, false).await;
+        });
+
+        let mut client_io = client_io;
+        // Plain GET without Upgrade returns 404 and keeps connection alive.
+        client_io
+            .write_all(
+                format!(
+                    "GET /.well-known/masque/udp/{}/{}/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                    udp_addr.ip(),
+                    udp_addr.port()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let not_upgrade = read_h1_head(&mut client_io).await;
+        assert!(not_upgrade.starts_with("HTTP/1.1 404 "), "{not_upgrade}");
+
+        // Unknown Upgrade protocol returns 404 and keeps connection alive.
+        client_io
+            .write_all(
+                b"GET /.well-known/masque/ip/*/*/ HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let bad_proto = read_h1_head(&mut client_io).await;
+        assert!(bad_proto.starts_with("HTTP/1.1 404 "), "{bad_proto}");
+
+        // Non-zero Content-Length on Upgrade is rejected with 400.
+        let auth = basic_header("alice", "secret");
+        let auth_val = auth.to_str().unwrap();
+        client_io
+            .write_all(
+                format!(
+                    "GET /.well-known/masque/udp/{}/{}/ HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: connect-udp\r\nProxy-Authorization: {auth_val}\r\nContent-Length: 3\r\n\r\nabc",
+                    udp_addr.ip(),
+                    udp_addr.port()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let bad_body = read_h1_head(&mut client_io).await;
+        assert!(bad_body.starts_with("HTTP/1.1 400 "), "{bad_body}");
+
+        // Valid case-insensitive Connection / Upgrade tokens succeed with 101.
+        client_io
+            .write_all(
+                format!(
+                    "GET /.well-known/masque/udp/{}/{}/ HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, uPgRaDe\r\nUpgrade: Connect-UDP\r\nProxy-Authorization: {auth_val}\r\nCapsule-Protocol: ?1\r\n\r\n",
+                    udp_addr.ip(),
+                    udp_addr.port()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let upgrade_head = read_h1_head(&mut client_io).await;
+        let lower_head = upgrade_head.to_ascii_lowercase();
+        assert!(
+            upgrade_head.starts_with("HTTP/1.1 101 "),
+            "{upgrade_head}"
+        );
+        assert!(lower_head.contains("upgrade: connect-udp"), "{upgrade_head}");
+        assert!(lower_head.contains("capsule-protocol: ?1"), "{upgrade_head}");
+
+        let mut decoder = CapsuleDecoder::new();
+        for msg in [b"hello h1 udp".as_slice(), b"second h1 udp".as_slice()] {
+            let capsule = encode_capsule(&Capsule::Datagram(encode_context0_datagram(msg)));
+            client_io.write_all(&capsule).await.unwrap();
+            let received = loop {
+                if let Capsule::Datagram(payload) = next_h1_capsule(&mut client_io, &mut decoder).await
+                    && let Some(udp) = decode_context0_datagram(payload).unwrap()
+                {
+                    break udp;
+                }
+            };
+            assert_eq!(received.as_ref(), msg);
+        }
+
+        client_io.shutdown().await.unwrap();
+        let _ = server_task.await;
+        udp_handle.abort();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn tls_masque_http1_alpn_and_no_alpn_connect_ip_pipelined() {
+    use super::wire::{
+        AssignedAddress, Capsule, CapsuleDecoder, decode_context0_datagram, encode_capsule,
+        encode_context0_datagram, inspect_ip_packet,
+    };
+    use std::net::IpAddr;
+    use std::net::Ipv4Addr;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (echo_addr, echo_handle) = spawn_tcp_echo().await;
+        let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
+        let selector = direct_selector(&resolver);
+        let server_cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+
+        // Case 1: unspecified server ALPN negotiates http/1.1 when client offers ["http/1.1"].
+        let protocol_json = serde_json::json!({
+            "type": "tls",
+            "default_target": {
+                "cert": server_cert.cert.pem(),
+                "key": server_cert.signing_key.serialize_pem(),
+                "protocol": {
+                    "type": "masque",
+                    "users": [{"username": "alice", "password": "secret"}],
+                    "ip_enabled": true,
+                    "tunnel_addresses": ["10.42.0.1/30"],
+                    "stealth_404": false
+                }
+            }
+        });
+        let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
+        let handler: Arc<dyn crate::tcp::tcp_handler::TcpServerHandler> = Arc::from(
+            crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+                protocol,
+                &selector,
+                &resolver,
+                None,
+            )
+            .unwrap(),
+        );
+
+        let (client_io, server_io) = tokio::io::duplex(65536);
+        let server_task = tokio::spawn(async move {
+            let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) =
+                handler.setup_server_stream(Box::new(server_io)).await.unwrap()
+            else {
+                panic!("expected Session");
+            };
+            session.await;
+        });
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(server_cert.cert.der().clone()).unwrap();
+        let client_tls_cfg = crate::rustls_config_util::with_test_roots(roots.clone(), || {
+            crate::rustls_config_util::try_create_client_config(
+                true,
+                vec![],
+                vec!["http/1.1".to_string()],
+                true,
+                None,
+                false,
+                &Default::default(),
+            )
+            .unwrap()
+        });
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_tls_cfg));
+        let mut tls_client = connector
+            .connect("localhost".try_into().unwrap(), client_io)
+            .await
+            .unwrap();
+        assert_eq!(
+            tls_client.get_ref().1.alpn_protocol(),
+            Some(b"http/1.1".as_slice())
+        );
+
+        let auth = basic_header("alice", "secret");
+        let auth_val = auth.to_str().unwrap();
+        let addr_req = encode_capsule(&Capsule::AddressRequest(vec![AssignedAddress {
+            request_id: 9,
+            ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            prefix_len: 32,
+        }]));
+        let mut req_and_capsule = format!(
+            "GET /.well-known/masque/ip/*/*/ HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: connect-ip\r\nCapsule-Protocol: ?1\r\nAuthorization: {auth_val}\r\n\r\n"
+        )
+        .into_bytes();
+        req_and_capsule.extend_from_slice(&addr_req);
+        tls_client.write_all(&req_and_capsule).await.unwrap();
+        tls_client.flush().await.unwrap();
+
+        let upgrade_head = read_h1_head(&mut tls_client).await;
+        let lower_head = upgrade_head.to_ascii_lowercase();
+        assert!(upgrade_head.starts_with("HTTP/1.1 101 "), "{upgrade_head}");
+        assert!(lower_head.contains("upgrade: connect-ip"), "{upgrade_head}");
+        assert!(lower_head.contains("capsule-protocol: ?1"), "{upgrade_head}");
+
+        let mut decoder = CapsuleDecoder::new();
+        let assigned = match next_h1_capsule(&mut tls_client, &mut decoder).await {
+            Capsule::AddressAssign(addrs) => addrs,
+            other => panic!("expected AddressAssign, got {other:?}"),
+        };
+        let IpAddr::V4(client_ip) = assigned[0].ip else {
+            panic!("expected IPv4 assignment");
+        };
+        assert_eq!(client_ip, Ipv4Addr::new(10, 42, 0, 2));
+
+        let routes = match next_h1_capsule(&mut tls_client, &mut decoder).await {
+            Capsule::RouteAdvertisement(routes) => routes,
+            other => panic!("expected RouteAdvertisement, got {other:?}"),
+        };
+        assert!(!routes.is_empty());
+
+        let reply_assign = match next_h1_capsule(&mut tls_client, &mut decoder).await {
+            Capsule::AddressAssign(addrs) => addrs,
+            other => panic!("expected pipelined AddressAssign reply, got {other:?}"),
+        };
+        assert_eq!(
+            reply_assign,
+            vec![AssignedAddress {
+                request_id: 9,
+                ip: IpAddr::V4(client_ip),
+                prefix_len: 32,
+            }]
+        );
+
+        let target_ip = match echo_addr.ip() {
+            IpAddr::V4(v4) => v4,
+            _ => panic!("expected ipv4 echo addr"),
+        };
+        let client_port = 42011u16;
+        let client_isn = 0x2000_0000u32;
+        let syn = make_ipv4_tcp_packet(
+            client_ip,
+            client_port,
+            target_ip,
+            echo_addr.port(),
+            client_isn,
+            0,
+            0x02,
+            &[],
+        );
+        tls_client
+            .write_all(&encode_capsule(&Capsule::Datagram(encode_context0_datagram(
+                &syn,
+            ))))
+            .await
+            .unwrap();
+        tls_client.flush().await.unwrap();
+
+        let syn_ack = loop {
+            if let Capsule::Datagram(payload) = next_h1_capsule(&mut tls_client, &mut decoder).await
+                && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+            {
+                let meta = inspect_ip_packet(&pkt).unwrap();
+                if meta.proto == 6 && (pkt[33] & 0x12) == 0x12 {
+                    break pkt;
+                }
+            }
+        };
+        let server_isn = u32::from_be_bytes(syn_ack[24..28].try_into().unwrap());
+        let server_ack = u32::from_be_bytes(syn_ack[28..32].try_into().unwrap());
+        assert_eq!(server_ack, client_isn + 1);
+
+        let msg = b"hello h1 connect-ip tcp";
+        let ack_data = make_ipv4_tcp_packet(
+            client_ip,
+            client_port,
+            target_ip,
+            echo_addr.port(),
+            client_isn + 1,
+            server_isn + 1,
+            0x18,
+            msg,
+        );
+        tls_client
+            .write_all(&encode_capsule(&Capsule::Datagram(encode_context0_datagram(
+                &ack_data,
+            ))))
+            .await
+            .unwrap();
+        tls_client.flush().await.unwrap();
+
+        let mut echoed = Vec::new();
+        while echoed.len() < msg.len() {
+            if let Capsule::Datagram(payload) = next_h1_capsule(&mut tls_client, &mut decoder).await
+                && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+            {
+                let meta = inspect_ip_packet(&pkt).unwrap();
+                if meta.proto == 6 {
+                    let ihl = usize::from(pkt[0] & 0x0f) * 4;
+                    let tcp_hdr_len = usize::from(pkt[ihl + 12] >> 4) * 4;
+                    let total_len = usize::from(u16::from_be_bytes([pkt[2], pkt[3]]));
+                    echoed.extend_from_slice(&pkt[ihl + tcp_hdr_len..total_len]);
+                }
+            }
+        }
+        assert_eq!(echoed, msg);
+
+        tls_client.shutdown().await.unwrap();
+        drop(tls_client);
+        let _ = server_task.await;
+
+        // Case 2: explicit ["http/1.1"] server target handles TLS client sending no ALPN.
+        let h1_only_json = serde_json::json!({
+            "type": "tls",
+            "default_target": {
+                "cert": server_cert.cert.pem(),
+                "key": server_cert.signing_key.serialize_pem(),
+                "alpn_protocols": ["http/1.1"],
+                "protocol": {
+                    "type": "masque",
+                    "users": [{"username": "alice", "password": "secret"}],
+                    "ip_enabled": true,
+                    "tunnel_addresses": ["10.43.0.1/30"],
+                    "stealth_404": false
+                }
+            }
+        });
+        let h1_protocol = crate::config::test_support::from_json(h1_only_json).unwrap();
+        let h1_handler = crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+            h1_protocol,
+            &selector,
+            &resolver,
+            None,
+        )
+        .unwrap();
+
+        let (client_io, server_io) = tokio::io::duplex(16384);
+        let server_task = tokio::spawn(async move {
+            let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) =
+                h1_handler.setup_server_stream(Box::new(server_io)).await.unwrap()
+            else {
+                panic!("expected Session");
+            };
+            session.await;
+        });
+
+        let no_alpn_cfg = crate::rustls_config_util::with_test_roots(roots, || {
+            crate::rustls_config_util::try_create_client_config(
+                true,
+                vec![],
+                vec![],
+                true,
+                None,
+                false,
+                &Default::default(),
+            )
+            .unwrap()
+        });
+        let mut tls_no_alpn = tokio_rustls::TlsConnector::from(Arc::new(no_alpn_cfg))
+            .connect("localhost".try_into().unwrap(), client_io)
+            .await
+            .unwrap();
+        assert_eq!(tls_no_alpn.get_ref().1.alpn_protocol(), None);
+
+        tls_no_alpn
+            .write_all(
+                format!(
+                    "GET /.well-known/masque/ip/*/*/ HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: connect-ip\r\nCapsule-Protocol: ?1\r\nAuthorization: {auth_val}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let head = read_h1_head(&mut tls_no_alpn).await;
+        assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+        let mut decoder = CapsuleDecoder::new();
+        assert!(matches!(
+            next_h1_capsule(&mut tls_no_alpn, &mut decoder).await,
+            Capsule::AddressAssign(_)
+        ));
+        assert!(matches!(
+            next_h1_capsule(&mut tls_no_alpn, &mut decoder).await,
+            Capsule::RouteAdvertisement(_)
+        ));
+        tls_no_alpn.shutdown().await.unwrap();
+        drop(tls_no_alpn);
+        let _ = server_task.await;
+        echo_handle.abort();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn plain_tcp_masque_h1_and_h2c_connect_ip() {
+    use super::wire::{
+        Capsule, CapsuleDecoder, decode_context0_datagram, encode_capsule,
+        encode_context0_datagram, inspect_ip_packet,
+    };
+    use std::net::{IpAddr, Ipv4Addr};
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (echo_addr, echo_handle) = spawn_tcp_echo().await;
+        let resolver: Arc<dyn Resolver> = Arc::new(NativeResolver::new());
+        let selector = direct_selector(&resolver);
+
+        let protocol_json = serde_json::json!({
+            "type": "masque",
+            "allow_insecure_http": true,
+            "mtu": 1500,
+            "users": [{"username": "alice", "password": "secret"}],
+            "ip_enabled": true,
+            "tunnel_addresses": ["10.44.0.1/29"],
+            "stealth_404": false
+        });
+        let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
+        let handler: Arc<dyn crate::tcp::tcp_handler::TcpServerHandler> = Arc::from(
+            crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+                protocol,
+                &selector,
+                &resolver,
+                None,
+            )
+            .unwrap(),
+        );
+
+        let auth = basic_header("alice", "secret");
+        let auth_val = auth.to_str().unwrap();
+
+        // 1. Plain HTTP/1.1 Upgrade: connect-ip + MTU 1500 + TCP echo
+        {
+            let (mut client_io, server_io) = tokio::io::duplex(65536);
+            let h = handler.clone();
+            let server_task = tokio::spawn(async move {
+                let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) =
+                    h.setup_server_stream(Box::new(server_io)).await.unwrap()
+                else {
+                    panic!("expected Session");
+                };
+                session.await;
+            });
+
+            client_io
+                .write_all(
+                    format!(
+                        "GET /.well-known/masque/ip/*/*/ HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: Upgrade\r\nUpgrade: connect-ip\r\nCapsule-Protocol: ?1\r\nAuthorization: {auth_val}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let head = read_h1_head(&mut client_io).await;
+            assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+
+            let mut decoder = CapsuleDecoder::new();
+            let assigned = match next_h1_capsule(&mut client_io, &mut decoder).await {
+                Capsule::AddressAssign(addrs) => addrs,
+                other => panic!("expected AddressAssign, got {other:?}"),
+            };
+            let IpAddr::V4(client_ip) = assigned[0].ip else {
+                panic!("expected IPv4");
+            };
+            assert!(matches!(
+                next_h1_capsule(&mut client_io, &mut decoder).await,
+                Capsule::RouteAdvertisement(_)
+            ));
+
+            let target_ip = match echo_addr.ip() {
+                IpAddr::V4(v4) => v4,
+                _ => panic!("expected ipv4"),
+            };
+            let client_port = 42022u16;
+            let client_isn = 0x3000_0000u32;
+            let syn = make_ipv4_tcp_packet(
+                client_ip,
+                client_port,
+                target_ip,
+                echo_addr.port(),
+                client_isn,
+                0,
+                0x02,
+                &[],
+            );
+            client_io
+                .write_all(&encode_capsule(&Capsule::Datagram(encode_context0_datagram(
+                    &syn,
+                ))))
+                .await
+                .unwrap();
+            let syn_ack = loop {
+                if let Capsule::Datagram(payload) = next_h1_capsule(&mut client_io, &mut decoder).await
+                    && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+                {
+                    let meta = inspect_ip_packet(&pkt).unwrap();
+                    if meta.proto == 6 && (pkt[33] & 0x12) == 0x12 {
+                        break pkt;
+                    }
+                }
+            };
+            let server_isn = u32::from_be_bytes(syn_ack[24..28].try_into().unwrap());
+            let msg = b"hello plain http masque";
+            let data = make_ipv4_tcp_packet(
+                client_ip,
+                client_port,
+                target_ip,
+                echo_addr.port(),
+                client_isn + 1,
+                server_isn + 1,
+                0x18,
+                msg,
+            );
+            client_io
+                .write_all(&encode_capsule(&Capsule::Datagram(encode_context0_datagram(
+                    &data,
+                ))))
+                .await
+                .unwrap();
+            let mut echoed = Vec::new();
+            while echoed.len() < msg.len() {
+                if let Capsule::Datagram(payload) = next_h1_capsule(&mut client_io, &mut decoder).await
+                    && let Some(pkt) = decode_context0_datagram(payload).unwrap()
+                {
+                    let meta = inspect_ip_packet(&pkt).unwrap();
+                    if meta.proto == 6 {
+                        let ihl = usize::from(pkt[0] & 0x0f) * 4;
+                        let tcp_hdr_len = usize::from(pkt[ihl + 12] >> 4) * 4;
+                        let total_len = usize::from(u16::from_be_bytes([pkt[2], pkt[3]]));
+                        echoed.extend_from_slice(&pkt[ihl + tcp_hdr_len..total_len]);
+                    }
+                }
+            }
+            assert_eq!(echoed, msg);
+            client_io.shutdown().await.unwrap();
+            drop(client_io);
+            let _ = server_task.await;
+        }
+
+        // 2. Prior-knowledge h2c CONNECT-IP handshake
+        {
+            let (client_io, server_io) = tokio::io::duplex(65536);
+            let h = handler.clone();
+            let server_task = tokio::spawn(async move {
+                let crate::tcp::tcp_handler::TcpServerSetupResult::Session(session) =
+                    h.setup_server_stream(Box::new(server_io)).await.unwrap()
+                else {
+                    panic!("expected Session");
+                };
+                session.await;
+            });
+
+            let (mut send_req, conn) = h2::client::handshake(client_io).await.unwrap();
+            let driver = tokio::spawn(async move {
+                let _ = conn.await;
+            });
+
+            let req = Request::builder()
+                .method(Method::CONNECT)
+                .extension(h2::ext::Protocol::from_static("connect-ip"))
+                .uri("http://127.0.0.1:8080/.well-known/masque/ip/*/*/")
+                .header(header::AUTHORIZATION, auth)
+                .body(())
+                .unwrap();
+            let (resp_fut, mut send_stream) = send_req.send_request(req, false).unwrap();
+            let resp = resp_fut.await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(resp.headers().get("capsule-protocol").unwrap(), "?1");
+
+            let mut recv_stream = resp.into_body();
+            let mut decoder = CapsuleDecoder::new();
+            let cap = loop {
+                if let Some(c) = decoder.next_capsule().unwrap() {
+                    break c;
+                }
+                let chunk = recv_stream.data().await.unwrap().unwrap();
+                decoder.feed(&chunk);
+                recv_stream.flow_control().release_capacity(chunk.len()).unwrap();
+            };
+            assert!(matches!(cap, Capsule::AddressAssign(ref addrs) if !addrs.is_empty() && matches!(addrs[0].ip, IpAddr::V4(v4) if v4 != Ipv4Addr::UNSPECIFIED)));
+
+            send_stream.send_data(Bytes::new(), true).unwrap();
+            drop(recv_stream);
+            drop(send_stream);
+            drop(send_req);
+            let _ = driver.await;
+            let _ = server_task.await;
+        }
+
+        echo_handle.abort();
     })
     .await
     .unwrap();

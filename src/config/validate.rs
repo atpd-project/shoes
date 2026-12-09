@@ -1407,7 +1407,7 @@ fn resolve_server_config(
         if server_config.transport == Transport::Quic {
             ServerProtocolContext::Quic
         } else {
-            ServerProtocolContext::Stream
+            ServerProtocolContext::Tcp
         },
     )?;
     Ok(ResolvedServerConfig {
@@ -2153,6 +2153,7 @@ fn validate_vmess_cipher(cipher: &str) -> std::io::Result<()> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ServerProtocolContext {
+    Tcp,
     Stream,
     Tls,
     Quic,
@@ -2436,14 +2437,23 @@ fn validate_server_proxy_scalars(
         ServerProxyConfig::Xhttp(config) => {
             config.validate()?;
         }
-        ServerProxyConfig::Masque(_)
+        ServerProxyConfig::Masque(config)
             if !matches!(
                 context,
                 ServerProtocolContext::Quic | ServerProtocolContext::Tls
-            ) =>
+            ) && !(context == ServerProtocolContext::Tcp && config.allow_insecure_http) =>
         {
             return Err(super::types::masque::invalid(
-                "MASQUE requires QUIC or TLS transport",
+                "MASQUE requires QUIC or TLS transport (set allow_insecure_http: true for plain HTTP behind a reverse proxy)",
+            ));
+        }
+        ServerProxyConfig::Masque(config)
+            if context == ServerProtocolContext::Tcp
+                && config.allow_insecure_http
+                && config.users.is_empty() =>
+        {
+            return Err(super::types::masque::invalid(
+                "MASQUE over plain HTTP requires at least one user",
             ));
         }
         ServerProxyConfig::Masque(config) => {
@@ -2997,15 +3007,17 @@ fn resolve_tls_server(
     )?;
     normalize_fingerprints(&mut config.client_fingerprints, "Client")?;
     if let ServerProxyConfig::Masque(masque) = &config.protocol {
-        if !config.alpn_protocols.is_unspecified()
-            && !config
-                .alpn_protocols
-                .iter()
-                .any(|protocol| protocol == "h2")
-        {
-            return Err(super::types::masque::invalid(
-                "MASQUE TLS ALPN must include h2",
-            ));
+        if !config.alpn_protocols.is_unspecified() {
+            let protocols = config.alpn_protocols.clone().into_vec();
+            if protocols.is_empty()
+                || protocols
+                    .iter()
+                    .any(|protocol| protocol != "h2" && protocol != "http/1.1")
+            {
+                return Err(super::types::masque::invalid(
+                    "MASQUE TLS ALPN must contain only h2 and/or http/1.1",
+                ));
+            }
         }
         if masque.users.is_empty()
             && config.client_ca_certs.is_empty()

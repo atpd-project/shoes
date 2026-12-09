@@ -25,9 +25,9 @@ use crate::ip_stack::driver::PacketStack;
 use crate::ip_stack::packet::PacketBuffer;
 use crate::ip_stack::wake::Wake;
 use crate::masque::h3_server::H3DatagramHub;
-use crate::masque::ip_pool::{AddressPool, IpSessionRegistry, routes_contain};
 #[cfg(test)]
 use crate::masque::ip_pool::networks_to_address_ranges;
+use crate::masque::ip_pool::{AddressPool, IpSessionRegistry, routes_contain};
 use crate::masque::wire::{
     AddressRange, AssignedAddress, Capsule, CapsuleDecoder, IcmpErrorKind, build_icmp_error,
     decode_context0_datagram, decrement_hop_limit, encode_capsule, encode_context0_datagram,
@@ -188,12 +188,8 @@ impl MasqueIpEngine {
         let tracker = Arc::new(SessionTracker::default());
         let (evict_udp, evict_udp_rx) = mpsc::unbounded_channel();
         let peer_routing = routes_cover(&config.advertise_routes, &config.tunnel_addresses);
-        let mut stack = PacketStack::new(
-            pool.server_addresses(),
-            config.mtu,
-            true,
-            limits.clone(),
-        )?;
+        let mut stack =
+            PacketStack::new(pool.server_addresses(), config.mtu, true, limits.clone())?;
 
         let stack_input = stack.input.clone();
         let wake = stack.handle.wake.clone();
@@ -201,16 +197,10 @@ impl MasqueIpEngine {
 
         // 1. Spawn UDP forwarding through TunUdpManager.
         let udp = stack.udp.take().expect("PacketStack udp receiver");
-        let (reader, writer) =
-            UdpHandler::new(udp, stack.replies.clone(), wake.clone()).split();
-        let manager = TunUdpManager::new(
-            reader,
-            writer,
-            selector.clone(),
-            resolver.clone(),
-            limits,
-        )
-        .with_source_eviction(evict_udp_rx);
+        let (reader, writer) = UdpHandler::new(udp, stack.replies.clone(), wake.clone()).split();
+        let manager =
+            TunUdpManager::new(reader, writer, selector.clone(), resolver.clone(), limits)
+                .with_source_eviction(evict_udp_rx);
         crate::network_tasks::spawn_in(&mut tasks, async move {
             if let Err(error) = manager.run().await {
                 log::warn!("MASQUE CONNECT-IP UDP forwarding stopped: {error}");
@@ -231,8 +221,11 @@ impl MasqueIpEngine {
                     _ = flows.join_next(), if !flows.is_empty() => continue,
                 };
                 // Dropping the connection resets it: no live session owns this source, or it is at its cap.
-                let Some((closed, budget)) =
-                    tracker_tcp.flows.lock().get(&connection.source.ip()).cloned()
+                let Some((closed, budget)) = tracker_tcp
+                    .flows
+                    .lock()
+                    .get(&connection.source.ip())
+                    .cloned()
                 else {
                     continue;
                 };
@@ -248,10 +241,8 @@ impl MasqueIpEngine {
                         connection.source,
                         connection.target
                     );
-                    let target = NetLocation::from_ip_addr(
-                        connection.target.ip(),
-                        connection.target.port(),
-                    );
+                    let target =
+                        NetLocation::from_ip_addr(connection.target.ip(), connection.target.port());
                     tokio::select! {
                         _ = closed.cancelled() => {}
                         _ = crate::tun::handle_tcp_connection(
@@ -323,7 +314,11 @@ impl MasqueIpEngine {
 
     #[cfg(test)]
     pub fn flow_token(&self, ip: IpAddr) -> Option<CancellationToken> {
-        self.tracker.flows.lock().get(&ip).map(|(token, _)| token.clone())
+        self.tracker
+            .flows
+            .lock()
+            .get(&ip)
+            .map(|(token, _)| token.clone())
     }
 
     /// Opens a session for `owner` (the authenticated user, or the peer IP for mTLS-only clients).
@@ -381,12 +376,9 @@ impl MasqueIpEngine {
         raw_pkt: &[u8],
         kind: IcmpErrorKind,
     ) {
-        if let Some(icmp) = build_icmp_error(
-            raw_pkt,
-            kind,
-            self.pool.server_v4(),
-            self.pool.server_v6(),
-        ) {
+        if let Some(icmp) =
+            build_icmp_error(raw_pkt, kind, self.pool.server_v4(), self.pool.server_v6())
+        {
             let _ = lease.tx.try_send(icmp);
         }
     }
@@ -455,7 +447,7 @@ impl MasqueIpEngine {
     }
 }
 
-enum ConnectIpPrep {
+pub(crate) enum ConnectIpPrep {
     Ready {
         engine: Arc<MasqueIpEngine>,
         lease: MasqueIpSessionLease,
@@ -575,7 +567,7 @@ fn compute_advertised_routes(
     out
 }
 
-async fn prepare_connect_ip(
+pub(crate) async fn prepare_connect_ip(
     ctx: &MasqueConnCtx,
     request: &Request<()>,
     owner: &str,
@@ -783,10 +775,7 @@ pub(crate) async fn handle_connect_ip_h3(
     let (engine, mut lease) = match prepare_connect_ip(&ctx, &request, &owner).await {
         ConnectIpPrep::Ready { engine, lease } => (engine, lease),
         ConnectIpPrep::Reject(resp) => {
-            stream
-                .send_response(resp)
-                .await
-                .map_err(io::Error::other)?;
+            stream.send_response(resp).await.map_err(io::Error::other)?;
             return stream.finish().await.map_err(io::Error::other);
         }
     };
@@ -920,6 +909,62 @@ pub(crate) async fn handle_connect_ip_h2(
                 idle_sleep.as_mut().reset(Instant::now() + IP_IDLE_TIMEOUT);
                 let frame = encode_capsule(&Capsule::Datagram(encode_context0_datagram(&pkt)));
                 send_h2_data(&mut send, frame).await?;
+            }
+        }
+    }
+}
+
+pub(crate) async fn run_connect_ip_h1<IO>(
+    mut io: IO,
+    engine: Arc<MasqueIpEngine>,
+    mut lease: MasqueIpSessionLease,
+) -> io::Result<()>
+where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let initial = initial_capsules_bytes(&lease);
+    super::send_h1_data(&mut io, &initial).await?;
+
+    let mut outbound_rx = lease
+        .take_receiver()
+        .expect("fresh CONNECT-IP lease must have outbound receiver");
+    let mut decoder = super::capsule_decoder();
+    let mut buf = vec![0u8; super::MAX_CAPSULE_BYTES];
+    let idle_sleep = tokio::time::sleep(IP_IDLE_TIMEOUT);
+    tokio::pin!(idle_sleep);
+
+    loop {
+        tokio::select! {
+            () = &mut idle_sleep => {
+                let _ = io.shutdown().await;
+                return Ok(());
+            }
+            read_res = io.read(&mut buf) => {
+                match read_res {
+                    Ok(0) => {
+                        let _ = io.shutdown().await;
+                        return Ok(());
+                    }
+                    Ok(n) => {
+                        idle_sleep.as_mut().reset(Instant::now() + IP_IDLE_TIMEOUT);
+                        decoder.feed(&buf[..n]);
+                        if let Some(reply_bytes) = drain_ip_capsules(&mut decoder, &engine, &lease).await? {
+                            super::send_h1_data(&mut io, &reply_bytes).await?;
+                        }
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            maybe_outbound = outbound_rx.recv() => {
+                let Some(pkt) = maybe_outbound else {
+                    let _ = io.shutdown().await;
+                    return Ok(());
+                };
+                idle_sleep.as_mut().reset(Instant::now() + IP_IDLE_TIMEOUT);
+                let frame = encode_capsule(&Capsule::Datagram(encode_context0_datagram(&pkt)));
+                super::send_h1_data(&mut io, &frame).await?;
             }
         }
     }
