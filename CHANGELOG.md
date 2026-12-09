@@ -2,22 +2,59 @@
 
 ## Unreleased
 
+## v0.4.7
+
+- Preferred `TLS_AES_128_GCM_SHA256` over `TLS_AES_256_GCM_SHA384` in the default rustls provider and lazily promoted bidirectional copy buffers from 16 KiB to 64 KiB on bulk streams (capped by protocol `preferred_write_size`).
+- Added MASQUE HTTP/1.1 upgrade, plain HTTP/h2c, and jumbo MTU support, along with CONNECT-IP output batching and bounded H3 control sends.
+- Added UDP-over-TCP (UoT) v1/v2 support over VLESS and VMess TCP, NaiveProxy client UoT v2 support, and Hysteria2 server Salamander obfs support.
+- Fixed TUIC heartbeat shutdown when QUIC datagrams are disabled, Snell v3 zero-length chunk EOF handling, and Shadowsocks 2022 ChaCha UDP 24-byte XChaCha20-Poly1305 nonces.
 - Updated HTTP header validation and ACME dependencies. Configured UTF-8 header values, outbound Hysteria2 password bytes, and the P-256 keys used for ACME accounts, certificates and challenges are unchanged.
 - Updated BLAKE3 to 1.8.9 to fix out-of-bounds reads in AVX2 and AVX-512 assembly. Hashes, VLESS Encryption keys and Shadowsocks subkeys are unchanged.
-- HTTP/2 fixes cover sensitive headers, flow control and shutdown. Shoes-managed connections keep their reset-stream limits; the Naive HTTP/2 server and DNS-over-HTTPS client now retain resets for up to five seconds. See [connection limits](https://shoes-rs.github.io/config/global-settings/#admission-caps).
+
+## v0.4.6
+
+- Added a MASQUE inbound (`type: masque`): HTTP `CONNECT`, RFC 9298 `CONNECT-UDP` and RFC 9484 `CONNECT-IP`, over HTTP/3 (`transport: quic`, ALPN `h3`) and HTTP/2 over TLS (ALPN `h2`). Pure Rust, no BoringSSL or quiche. Traffic goes through the normal routing rules and proxy chains. Tested against sing-box 1.15 `http` (v2/v3) and `masque-client` endpoints.
+- Authentication uses plaintext or `$argon2id$` passwords (verified off the async workers, with equal timing for unknown users and capped cost parameters) or TLS client certificates. Rejections return 404 by default (`stealth_404`) or 407.
+- `CONNECT-IP` assigns addresses from `tunnel_addresses` and only accepts packets from them. Ending a session closes its TCP and UDP flows before its address can be reused, and fresh addresses are handed out first. Each user may hold 16 sessions with 64 TCP flows each, and the shared stack uses the WireGuard device limits. Client-to-client traffic is forwarded only when `advertise_routes` explicitly covers the tunnel prefix. `mtu` must be between 1280 and 1452.
+- MASQUE request slots are per connection; HTTP/2 uses the shared reset-stream limits, a 64 KiB header limit and a 60-second idle shutdown; capsules are capped at 64 KiB; sends the peer does not read time out after 60 seconds.
+
+## v0.4.5
+
+- ACME-DNS builds its TLS client configuration once per order instead of once per domain, and acme-dns URL and connection errors are labeled `ACME-DNS` instead of `ACME`.
+- HTTP/2 fixes cover sensitive headers, flow control and shutdown (h2 0.4.21). Shoes-managed connections keep their reset-stream limits (50 resets for one second); the Naive HTTP/2 server and DNS-over-HTTPS client now retain resets for up to five seconds. See [connection limits](https://shoes-rs.github.io/config/global-settings/#admission-caps).
 - Hyper's HTTP/1.1 parser rejects bare line feeds in chunked trailers and discards Content-Length on responses that also specify Transfer-Encoding. Remote rule downloads now encode literal carets in URL paths as `%5E`.
-- Updated packet parsing and embedded collections include upstream memory-safety fixes. The pinned Hickory fork does not yet include [0.26.4's resolver security fixes](https://github.com/hickory-dns/hickory-dns/releases/tag/v0.26.4).
+- Updated packet parsing and embedded collections include upstream memory-safety fixes. `nix` now uses published releases carrying the iOS socket fix instead of a git pin, and `notify` is held at version 8. The pinned Hickory fork does not yet include [0.26.4's resolver security fixes](https://github.com/hickory-dns/hickory-dns/releases/tag/v0.26.4).
 
-## v0.3.8
+## v0.4.4
 
-- Recover managed Linux TUN forwarding after detected underlay route or source changes without releasing capture ownership, fake-IP mappings, or explicit proxy selections. Complete outages pause forwarding until recovery can proceed; workers rebuild from the accepted configuration, and correcting reloads remain available. A detected change resets all proxy workers in the process, including non-TUN listeners. Existing flows are cancelled and applications must reconnect; this does not migrate sessions or detect every Internet outage. See [managed TUN recovery and limitations](https://shoes-rs.github.io/config/tun/#managed-linux-desktop-capture).
-- Retire failed DNS transport generations and lazily rebuild on the next query, sharing reconstruction across concurrent callers while preserving request deadlines. For Hickory-backed resolver groups, the query that encounters a refreshable transport failure now returns its error instead of rebuilding and retrying once as in v0.3.7. Short caller timeouts and cancellation no longer invalidate healthy shared setup. The Hickory fork update also retires failed DoH connections and their background drivers. No implicit direct-DNS fallback or security downgrade is added. See [DNS transport recovery](https://shoes-rs.github.io/dns/configuration/#transport-recovery).
-- Detect stalled XHTTP H2 carriers with receive-idle PING checks and release failed sessions promptly so later sessions can reconnect. Healthy idle streams and graceful response draining remain supported; application traffic is not replayed. See [XHTTP transport recovery](https://shoes-rs.github.io/protocols/xhttp/#client).
+- Added the ACME `acme_dns` challenge (DNS-01 via an acme-dns server). Wildcard domains (`*.example.com`) are accepted only with this challenge; TLS targets match a wildcard source when the SNI is exactly one label under it. Sources are limited to 2 domains, `propagation_delay` is capped at 300 seconds, TXT values are published first and the delay is waited once, the acme-dns password is redacted, and failures report only the HTTP status.
+
+## v0.4.3
 
 - Updated GotaTun to published 0.10.3, retaining MIPS32 atomic support and correcting WireGuard initiation timestamps to match wireguard-go. After a rapid upgrade with the same key, a persistent responder may reject initiations for the remainder of a 27-second replay-state window, plus retry scheduling.
 - Updated TLS name parsing and bundled roots. Trailing-dot client DNS identities are normalized; hexadecimal numeric final labels are rejected. The root bundle removes DigiCert Trusted Root G4, QuoVadis Root CA 1 G3/3 G3, Buypass Class 2/3 Root CA, and Certigna Root CA; servers relying solely on those anchors need an unaffected certificate chain. Duplicate or malformed SCT extension wrappers now reject, including with fingerprint-only or disabled chain verification; no CT-log policy is enabled.
 - Refreshed eligible Rust and documentation dependencies, Go build tooling, and release compilers to Rust 1.100.0 and OpenWrt GCC 14.3.0. The Rust 1.99.1 minimum, Bookworm runtime, mobile platform floors, other maintained forks, and interoperability peer baselines are unchanged.
+- Documented and tested XHTTP upload/download split for Xray clients using `extra.downloadSettings`: the server pairs both halves by session ID when they reach the same listener with the same `path` (as an Xray inbound does), including mixed H1/H2 halves on one TLS listener with `http_version: auto`. TCP and QUIC listeners do not share sessions. CI now runs the XHTTP interop tests against pinned Xray and Mihomo.
+
+## v0.4.2
+
+- Fixed Snell HTTP obfs connections occasionally failing at startup with `snell v4 EOF before salt` when the server sent the `101 Switching Protocols` header and the first payload in separate writes (as sing-box does); a header-only read is no longer reported as EOF.
+- Recovered managed Linux TUN forwarding and DNS transports after network changes without releasing capture ownership or losing fake-IP mappings and explicit proxy selections (upstream #276).
 - Refreshed the BLAKE3 fork to current upstream hexadecimal-formatting hardening while preserving arbitrary-byte VLESS Encryption derivation, hash/KDF/XOF output and wire compatibility. The package version remains 1.8.7; the new upstream change is unreleased.
+- Fixed Rust 1.100 Clippy and isolated privileged WireGuard test binary lookup (upstream #292).
+
+## v0.4.1
+
+- Bounded memory and stale sockets on small Linux VPS deployments:
+  - Disabled process-level Transparent Huge Pages in `.init_array` via `prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0)` on Linux.
+  - Exported small-VPS jemalloc defaults (`background_thread:true,narenas:2,dirty_decay_ms:1000,thp:never`), overridable via `_RJEM_MALLOC_CONF`.
+  - Enabled `TCP_USER_TIMEOUT` (`120` seconds) on keepalive-enabled inbound and outbound TCP sockets on Linux and Android.
+  - Added Linux CI verification for `_rjem_malloc_conf` options and `THP_enabled: 0`.
+- Set Snell Connect v2 idle reuse timeout (`REUSE_IDLE_TIMEOUT`) to `190` seconds so servers retire idle pooled connections only after `SnellClientPool::POOL_MAX_AGE`.
+- Added `examples/small_vps_snell.yaml` and documented Linux runtime defaults and tuning in `README.md` and the documentation site.
+
+## v0.4.0
+
 - Added Snell obfuscation (`simple-obfs`) matching Surge 6.4.4 and sing-snell:
   - Server-side HTTP simple-obfs on Snell v5 server (`obfs_mode: "http"`, default `"none"`).
     TLS obfs is rejected during configuration validation with a suggestion to use ShadowTLS.
@@ -56,8 +93,6 @@
 - Reduced UDP burst loss for TUN and WireGuard inbound forwarding by waiting for space in bounded reply queues. A destination closes after 30 seconds without response-queue capacity. TUN ingress and inbound UDP session/destination upload queues now hold 128 packets and still drop when full; WireGuard stack queues remain at 64.
 - Raised the TUN `resource_limits.tcp_buffer_size` default from 32 KiB to 128 KiB, giving each TCP flow 512 KiB of buffer capacity across four buffers. WireGuard retains its 32 KiB default and existing admission budget.
 - Upgrade note: TUN configurations that set `tcp_memory_bytes` without `tcp_buffer_size` now have a lower memory-derived connection limit (for example, 32 MiB permits 64 flows instead of 256). Previously valid budgets below 524,288 bytes fail validation with the new default. Configurations without a memory budget can use up to four times more buffer memory per busy TUN TCP flow, including mobile packet tunnels. On memory-constrained hosts, set a memory budget or explicitly set `tcp_buffer_size: 32768` to preserve the previous buffer size and admission calculation.
-
-This release is distributed through GitHub Releases and GHCR, not crates.io; `cargo install shoes` still installs the previously published crates.io version. Building from source requires Rust 1.99.1 or newer, with the additional Tier 3 requirements in the README for MIPS; release builds use Rust 1.100.0. Nine Linux/macOS tarballs include `LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`, which distributors must retain along with the corresponding source information. The MIPS CLI remains big-endian MIPS32r2, o32, soft-float, static musl with 4 KiB kernel pages; validation uses QEMU user mode, not physical routers or an OpenWrt kernel. MIPS TUN and independent-peer WireGuard operation remain unvalidated. Container images support `linux/amd64` and `linux/arm64`; native mobile interfaces remain source-built, with no AAR or XCFramework archives.
 
 ## v0.3.9
 
