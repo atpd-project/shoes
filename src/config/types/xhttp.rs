@@ -1074,6 +1074,7 @@ pub(crate) fn validate_server_transport(
             }
             Layer::Websocket(_, t) => &t.protocol,
             Layer::HttpUpgrade(_, t) => &t.protocol,
+            Layer::Grpc(_, t) => &t.protocol,
             Layer::Wrapper(_, p) => p,
         };
         validate_server_transport(inner, transport)?;

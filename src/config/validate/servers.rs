@@ -450,6 +450,26 @@ pub(super) fn resolve_server_proxy_config(
                 targets: Box::new(targets),
             }
         }
+        ServerProxyConfig::Grpc { targets } => {
+            let targets = plan_ops::map_one(*targets, &mut |config| {
+                let protocol = resolve_server_proxy_config(
+                    config.protocol,
+                    scope,
+                    ServerProtocolContext::Stream,
+                )?;
+                let override_rules = resolve_rules(config.override_rules, scope)?;
+                Ok::<_, std::io::Error>(crate::config::resolved::ResolvedGrpcServerConfig {
+                    service_name: config.service_name,
+                    matching_headers: config.matching_headers,
+                    host: config.host,
+                    protocol,
+                    override_rules,
+                })
+            })?;
+            ResolvedServerProxyConfig::Grpc {
+                targets: Box::new(targets),
+            }
+        }
         ServerProxyConfig::Tls {
             tls_targets,
             default_tls_target,

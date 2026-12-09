@@ -1,31 +1,34 @@
 use super::*;
 
-pub(crate) enum Layer<'a, T, S, R, W, H, P> {
+pub(crate) enum Layer<'a, T, S, R, W, H, G, P> {
     Tls(Option<&'a str>, T),
     Shadow(&'a str, S),
     Reality(&'a str, R),
     Websocket(usize, W),
     HttpUpgrade(usize, H),
+    Grpc(usize, G),
     Wrapper(&'static str, P),
 }
 
 // Keeps the entire target available to walkers that need certificates or side chains.
 macro_rules! server_layers {
-    ($proxy:ty,$rule:ty,$tls:ty,$shadow:ty,$reality:ty,$ws:ty,$hu:ty) => {
-        layer_parts!($proxy, $rule, $tls, $shadow, $reality, $ws, $hu,);
-        layer_parts!($proxy, $rule, $tls, $shadow, $reality, $ws, $hu, mut);
+    ($proxy:ty,$rule:ty,$tls:ty,$shadow:ty,$reality:ty,$ws:ty,$hu:ty,$grpc:ty) => {
+        layer_parts!($proxy, $rule, $tls, $shadow, $reality, $ws, $hu, $grpc,);
+        layer_parts!($proxy, $rule, $tls, $shadow, $reality, $ws, $hu, $grpc, mut);
         impl $proxy {
-            server_view!($tls, $shadow, $reality, $ws, $hu, layers, iter, as_ref,);
             server_view!(
-                $tls, $shadow, $reality, $ws, $hu, layers_mut, iter_mut, as_mut, mut
+                $tls, $shadow, $reality, $ws, $hu, $grpc, layers, iter, as_ref,
+            );
+            server_view!(
+                $tls, $shadow, $reality, $ws, $hu, $grpc, layers_mut, iter_mut, as_mut, mut
             );
         }
     };
 }
 
 macro_rules! layer_parts {
-    ($proxy:ty,$rule:ty,$tls:ty,$shadow:ty,$reality:ty,$ws:ty,$hu:ty,$($m:tt)?) => {
-        impl<'a> Layer<'a, &'a $($m)? $tls, &'a $($m)? $shadow, &'a $($m)? $reality, &'a $($m)? $ws, &'a $($m)? $hu, &'a $($m)? $proxy> {
+    ($proxy:ty,$rule:ty,$tls:ty,$shadow:ty,$reality:ty,$ws:ty,$hu:ty,$grpc:ty,$($m:tt)?) => {
+        impl<'a> Layer<'a, &'a $($m)? $tls, &'a $($m)? $shadow, &'a $($m)? $reality, &'a $($m)? $ws, &'a $($m)? $hu, &'a $($m)? $grpc, &'a $($m)? $proxy> {
             pub(crate) fn split(self) -> (Option<&'a $($m)? crate::option_util::NoneOrSome<$rule>>, &'a $($m)? $proxy) {
                 match self {
                     Self::Tls(_, t) => (Some(&$($m)? t.override_rules), &$($m)? t.protocol),
@@ -33,6 +36,7 @@ macro_rules! layer_parts {
                     Self::Reality(_, t) => (Some(&$($m)? t.override_rules), &$($m)? t.protocol),
                     Self::Websocket(_, t) => (Some(&$($m)? t.override_rules), &$($m)? t.protocol),
                     Self::HttpUpgrade(_, t) => (Some(&$($m)? t.override_rules), &$($m)? t.protocol),
+                    Self::Grpc(_, t) => (Some(&$($m)? t.override_rules), &$($m)? t.protocol),
                     Self::Wrapper(_, p) => (None, p),
                 }
             }
@@ -41,8 +45,8 @@ macro_rules! layer_parts {
 }
 
 macro_rules! server_view {
-    ($tls:ty,$shadow:ty,$reality:ty,$ws:ty,$hu:ty,$method:ident,$iter:ident,$borrow:ident,$($m:tt)?) => {
-        pub(crate) fn $method(&$($m)? self) -> Vec<Layer<'_, &$($m)? $tls,&$($m)? $shadow,&$($m)? $reality,&$($m)? $ws,&$($m)? $hu,&$($m)? Self>> {
+    ($tls:ty,$shadow:ty,$reality:ty,$ws:ty,$hu:ty,$grpc:ty,$method:ident,$iter:ident,$borrow:ident,$($m:tt)?) => {
+        pub(crate) fn $method(&$($m)? self) -> Vec<Layer<'_, &$($m)? $tls,&$($m)? $shadow,&$($m)? $reality,&$($m)? $ws,&$($m)? $hu,&$($m)? $grpc,&$($m)? Self>> {
             let mut layers=Vec::new();
             match self {
                 Self::Tls{tls_targets,default_tls_target,shadowtls_targets,reality_targets,..} => {
@@ -53,6 +57,7 @@ macro_rules! server_view {
                 }
                 Self::Websocket{targets} => layers.extend(targets.$iter().enumerate().map(|(i,t)|Layer::Websocket(i,t))),
                 Self::HttpUpgrade{targets} => layers.extend(targets.$iter().enumerate().map(|(i,t)|Layer::HttpUpgrade(i,t))),
+                Self::Grpc{targets} => layers.extend(targets.$iter().enumerate().map(|(i,t)|Layer::Grpc(i,t))),
                 Self::SudokuMask(c) => layers.push(Layer::Wrapper("sudoku_mask",c.protocol.$borrow())),
                 Self::Xhttp(c) => layers.push(Layer::Wrapper("xhttp",c.protocol.$borrow())),
                 Self::Wireguard(_)
@@ -82,7 +87,8 @@ server_layers!(
     ShadowTlsServerConfig,
     RealityServerConfig,
     WebsocketServerConfig,
-    HttpUpgradeServerConfig
+    HttpUpgradeServerConfig,
+    GrpcServerConfig
 );
 server_layers!(
     ResolvedServerProxyConfig,
@@ -91,10 +97,11 @@ server_layers!(
     ResolvedShadowTlsServerConfig,
     ResolvedRealityServerConfig,
     ResolvedWebsocketServerConfig,
-    ResolvedHttpUpgradeServerConfig
+    ResolvedHttpUpgradeServerConfig,
+    ResolvedGrpcServerConfig
 );
 
-impl<'a, T, S, R, W, H, P> Layer<'a, T, S, R, W, H, P> {
+impl<'a, T, S, R, W, H, G, P> Layer<'a, T, S, R, W, H, G, P> {
     // Generated client identities and projected rule order depend on lexical target order.
     fn order(&self) -> (u8, &'a str, usize) {
         match self {
@@ -104,7 +111,8 @@ impl<'a, T, S, R, W, H, P> Layer<'a, T, S, R, W, H, P> {
             Self::Reality(name, _) => (3, name, 0),
             Self::Websocket(i, _) => (4, "", *i),
             Self::HttpUpgrade(i, _) => (5, "", *i),
-            Self::Wrapper(label, _) => (6, label, 0),
+            Self::Grpc(i, _) => (6, "", *i),
+            Self::Wrapper(label, _) => (7, label, 0),
         }
     }
 }
@@ -119,6 +127,7 @@ macro_rules! client_view {
                 Self::ShadowTls { protocol, .. } => Some(protocol.$borrow()),
                 Self::Websocket(c) => Some(c.protocol.$borrow()),
                 Self::HttpUpgrade(c) => Some(c.protocol.$borrow()),
+                Self::Grpc(c) => Some(c.protocol.$borrow()),
                 Self::Xhttp(c) => Some(c.protocol.$borrow()),
                 Self::Direct { .. } | Self::Wireguard(_) | Self::Hysteria2(_) | Self::Tuic(_)
                 | Self::Http { .. } | Self::Socks { .. } | Self::Shadowsocks { .. }

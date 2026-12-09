@@ -57,6 +57,7 @@ pub mod dns;
 mod drain;
 mod fallback;
 mod file_watcher;
+mod grpc;
 mod h2mux;
 mod http2;
 mod http_handler;

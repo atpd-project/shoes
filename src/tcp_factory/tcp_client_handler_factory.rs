@@ -8,7 +8,7 @@ use crate::address::NetLocation;
 use crate::anytls::{AnyTlsClientHandler, PaddingFactory};
 use crate::client_proxy_selector::{ClientProxySelector, ConnectAction, ConnectRule};
 use crate::config::{
-    Compiled, H2MuxConfig, HttpVersion, ResolvedClientProxyConfig,
+    Compiled, H2MuxConfig, HttpVersion, ResolvedClientProxyConfig, ResolvedGrpcClientConfig,
     ResolvedHttpUpgradeClientConfig, ResolvedRuleActionConfig, ResolvedRuleConfig,
     ResolvedTlsClientConfig, ResolvedWebsocketClientConfig, ShadowsocksConfig,
 };
@@ -216,6 +216,7 @@ pub(crate) fn create_with_hop_context(
         ResolvedClientProxyConfig::HttpUpgrade(config) => {
             create_httpupgrade_handler(config, context)
         }
+        ResolvedClientProxyConfig::Grpc(config) => create_grpc_handler(config, context),
         ResolvedClientProxyConfig::PortForward => Ok(Box::new(PortForwardClientHandler)),
         ResolvedClientProxyConfig::Anytls {
             password,
@@ -610,6 +611,30 @@ fn create_httpupgrade_handler(
         matching_path,
         matching_headers,
         handler,
+    )))
+}
+
+fn create_grpc_handler(
+    grpc_config: ResolvedGrpcClientConfig,
+    context: HopContext<'_>,
+) -> std::io::Result<Box<dyn TcpClientHandler>> {
+    let ResolvedGrpcClientConfig {
+        service_name,
+        matching_headers,
+        host,
+        protocol,
+    } = grpc_config;
+    let handler = create_with_hop_context(
+        *protocol,
+        context.hop_location,
+        None,
+        context.resolver,
+    )?;
+    Ok(Box::new(crate::grpc::GrpcTcpClientHandler::new(
+        handler.into(),
+        service_name,
+        matching_headers,
+        host,
     )))
 }
 

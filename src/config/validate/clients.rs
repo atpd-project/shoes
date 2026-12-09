@@ -210,6 +210,7 @@ pub(in crate::config) fn validate_client_layer(
         }
 
         ClientProxyConfig::Xhttp(_)
+        | ClientProxyConfig::Grpc(_)
         | ClientProxyConfig::Reality { .. }
         | ClientProxyConfig::Vless { .. }
         | ClientProxyConfig::Vmess { .. }

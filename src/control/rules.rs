@@ -128,6 +128,13 @@ impl Builder {
                     inbound,
                     &format!("{scope}/httpupgrade/{i}"),
                 ),
+                Layer::Grpc(i, t) => self.project_target(
+                    &mut t.override_rules,
+                    &mut t.protocol,
+                    inherited,
+                    inbound,
+                    &format!("{scope}/grpc/{i}"),
+                ),
                 Layer::Wrapper(label, p) => {
                     let path = format!("{scope}/{label}");
                     if label == "xhttp" {
