@@ -297,7 +297,8 @@ mod tests {
         for (protocol, expected) in [
             ("{type: direct}", true),
             ("{type: socks}", false),
-            ("{type: trojan, password: test}", false),
+            ("{type: trojan, password: test}", true),
+            ("{type: trojan, password: test, udp_enabled: false}", false),
             ("{type: trojan, password: test, h2mux: {}}", true),
             (
                 "{type: ss, cipher: aes-128-gcm, password: test, udp_enabled: false}",

@@ -251,6 +251,7 @@ pub(super) fn validate_server_auth(protocol: &ServerProxyConfig) -> std::io::Res
         ServerProxyConfig::Trojan {
             password,
             shadowsocks,
+            ..
         } => {
             validate_nonempty_secret(password, "Trojan")?;
             if let Some(ShadowsocksConfig::Legacy { password, .. }) = shadowsocks {
@@ -649,9 +650,11 @@ pub(super) fn resolve_server_proxy_config(
         ServerProxyConfig::Trojan {
             password,
             shadowsocks,
+            udp_enabled,
         } => ResolvedServerProxyConfig::Trojan {
             password,
             shadowsocks,
+            udp_enabled,
         },
         ServerProxyConfig::Vmess {
             cipher,

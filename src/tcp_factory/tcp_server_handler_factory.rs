@@ -274,9 +274,11 @@ fn create_handler(
         ResolvedServerProxyConfig::Trojan {
             password,
             shadowsocks,
+            udp_enabled,
         } => Box::new(TrojanTcpServerHandler::new_server(
             &password,
             &shadowsocks,
+            udp_enabled,
             client_proxy_selector.clone(),
             resolver.clone(),
         )),

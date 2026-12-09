@@ -162,9 +162,14 @@ pub(crate) fn create_with_hop_context(
         ResolvedClientProxyConfig::Trojan {
             password,
             shadowsocks,
+            udp_enabled,
             h2mux,
         } => {
-            let handler = Box::new(TrojanTcpClientHandler::new_client(&password, &shadowsocks));
+            let handler = Box::new(TrojanTcpClientHandler::new_client(
+                &password,
+                &shadowsocks,
+                udp_enabled,
+            ));
             with_h2mux(handler, h2mux)
         }
         ResolvedClientProxyConfig::Tls(config) => create_tls_handler(config, context),

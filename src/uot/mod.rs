@@ -39,6 +39,8 @@
 //! - 0x02: Domain (1 byte length + domain)
 
 mod packet_address;
+pub(crate) mod socks_addr;
+pub mod uot_common;
 mod uot_v1_server_stream;
 
 pub(crate) use packet_address::PacketAddress;

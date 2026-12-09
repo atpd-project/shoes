@@ -115,6 +115,7 @@ fn protocols() {
         &ServerProxyConfig::Trojan {
             password: PASSWORD.into(),
             shadowsocks: None,
+            udp_enabled: false,
         },
         secrets,
     );
@@ -122,6 +123,7 @@ fn protocols() {
         &server::ResolvedServerProxyConfig::Trojan {
             password: PASSWORD.into(),
             shadowsocks: None,
+            udp_enabled: false,
         },
         secrets,
     );
@@ -239,6 +241,7 @@ fn derived_keys() {
                 cipher,
                 password: PASSWORD.into(),
             }),
+            false,
         ),
         secrets,
     );
@@ -446,6 +449,7 @@ fn tls_handlers() {
             Box::new(TrojanTcpServerHandler::new_server(
                 PASSWORD,
                 &None,
+                false,
                 Arc::new(ClientProxySelector::new(vec![])),
                 Arc::new(NativeResolver::new()),
             )),
