@@ -200,7 +200,17 @@ impl rustls::client::danger::ServerCertVerifier for DisabledVerifier {
 fn get_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     static INSTANCE: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
     INSTANCE
-        .get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .get_or_init(|| {
+            let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+            let aes128 = rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
+            if let Some(pos) = provider.cipher_suites.iter().position(|s| *s == aes128)
+                && pos > 0
+            {
+                provider.cipher_suites.remove(pos);
+                provider.cipher_suites.insert(0, aes128);
+            }
+            Arc::new(provider)
+        })
         .clone()
 }
 
