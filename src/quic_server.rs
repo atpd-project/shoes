@@ -72,13 +72,32 @@ pub(crate) fn serve_quic_listeners<H: QuicConnectionHandler>(
     memory_bytes: usize,
     handler: Arc<H>,
 ) -> std::io::Result<Vec<JoinHandle<()>>> {
+    serve_quic_listeners_with_obfs(
+        bind_addresses,
+        server_config,
+        num_endpoints,
+        memory_bytes,
+        None,
+        handler,
+    )
+}
+
+pub(crate) fn serve_quic_listeners_with_obfs<H: QuicConnectionHandler>(
+    bind_addresses: &[SocketAddr],
+    server_config: quinn::ServerConfig,
+    num_endpoints: usize,
+    memory_bytes: usize,
+    obfs: Option<&crate::config::quic_client::Obfuscation>,
+    handler: Arc<H>,
+) -> std::io::Result<Vec<JoinHandle<()>>> {
     let mut listeners = Vec::new();
     for &address in bind_addresses {
-        listeners.extend(QuicListener::bind_all(
+        listeners.extend(QuicListener::bind_all_with_obfs(
             address,
             server_config.clone(),
             num_endpoints,
             memory_bytes,
+            obfs,
         )?);
     }
     Ok(listeners
@@ -337,17 +356,21 @@ pub async fn start_quic_servers(
         }
         ResolvedServerProxyConfig::Hysteria2 {
             password,
+            obfs,
             udp_enabled,
         } => {
             // TODO: hash password instead of passing directly
             crate::hysteria2::server::start_hysteria2_server(
                 &bind_addresses,
                 quic_server_config,
-                password.into(),
+                crate::hysteria2::server::Hysteria2ServerOptions {
+                    password: password.into(),
+                    obfs,
+                    udp_enabled,
+                },
                 client_proxy_selector,
                 resolver,
                 num_endpoints,
-                udp_enabled,
             )
         }
         ResolvedServerProxyConfig::TuicV5 {
@@ -537,6 +560,7 @@ mod tests {
     async fn partial_hysteria2_startup_releases_earlier_listeners() {
         assert_partial_startup_cleanup(ResolvedServerProxyConfig::Hysteria2 {
             password: "password".into(),
+            obfs: None,
             udp_enabled: true,
         })
         .await;

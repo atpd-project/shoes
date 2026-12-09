@@ -478,6 +478,11 @@ fn validate_server_proxy_scalars(
                 format!("{server_proxy_config} requires a top-level QUIC listener"),
             ));
         }
+        ServerProxyConfig::Hysteria2 {
+            obfs: Some(obfs), ..
+        } => {
+            obfs.validate()?;
+        }
         ServerProxyConfig::Xhttp(config) => {
             config.validate()?;
         }
@@ -552,6 +557,11 @@ pub(super) fn resolve_server_proxy_config(
                 padding_max: config.padding_max,
                 protocol,
             })
+        }
+        ServerProxyConfig::Hysteria2 {
+            obfs: Some(obfs), ..
+        } => {
+            obfs.validate()?;
         }
         ServerProxyConfig::Xhttp(config) => {
             let protocol = Box::new(resolve_server_proxy_config(
@@ -928,9 +938,11 @@ pub(super) fn resolve_server_proxy_config(
         }
         ServerProxyConfig::Hysteria2 {
             password,
+            obfs,
             udp_enabled,
         } => ResolvedServerProxyConfig::Hysteria2 {
             password,
+            obfs,
             udp_enabled,
         },
         ServerProxyConfig::TuicV5 {

@@ -543,7 +543,19 @@ impl VmessTcpServerHandler {
                         "VMess h2mux",
                     ));
                 }
-
+                if let Address::Hostname(host) = remote_location.address()
+                    && crate::uot::is_uot_magic_host(host)
+                {
+                    return crate::uot::setup_uot_server_stream(
+                        host,
+                        server_stream,
+                        StreamReader::new_with_buffer_size(256),
+                        self.udp_enabled,
+                        false,
+                        self.proxy_selector.clone(),
+                    )
+                    .await;
+                }
                 Ok(TcpServerSetupResult::TcpForward {
                     remote_location,
                     stream: server_stream,

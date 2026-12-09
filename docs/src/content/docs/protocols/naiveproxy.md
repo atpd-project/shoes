@@ -32,6 +32,7 @@ protocol:
   username: string             # Basic Auth username
   password: string             # Basic Auth password
   padding: true                # Default: true (enables padding protocol)
+  udp_enabled: true            # Default: true (enables UDP over TCP)
 ```
 
 Tunnels through the same proxy path share one connection, including concurrent

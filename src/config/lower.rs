@@ -297,10 +297,12 @@ pub(super) fn client_protocol(
             username,
             password,
             padding,
+            udp_enabled,
         } => ResolvedClientProxyConfig::Naiveproxy {
             username,
             password,
             padding,
+            udp_enabled,
         },
     })
 }

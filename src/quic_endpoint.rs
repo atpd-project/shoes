@@ -100,31 +100,40 @@ impl QuicEndpoint {
         socket: std::net::UdpSocket,
         memory_bytes: usize,
     ) -> io::Result<Self> {
-        Self::with_release(config, socket, memory_bytes, None)
+        Self::with_abstract_socket(
+            config,
+            quinn::TokioRuntime.wrap_udp_socket(socket)?,
+            memory_bytes,
+            None,
+        )
     }
 
+    #[cfg(test)]
     pub fn listen(
         config: quinn::ServerConfig,
         socket: std::net::UdpSocket,
         memory_bytes: usize,
     ) -> io::Result<(Self, oneshot::Receiver<()>)> {
-        let (release, released) = oneshot::channel();
-        let endpoint = Self::with_release(Some(config), socket, memory_bytes, Some(release))?;
-        Ok((endpoint, released))
+        Self::listen_with_obfs(config, socket, memory_bytes, None)
     }
 
-    fn with_release(
-        config: Option<quinn::ServerConfig>,
+    pub fn listen_with_obfs(
+        config: quinn::ServerConfig,
         socket: std::net::UdpSocket,
         memory_bytes: usize,
-        release: Option<oneshot::Sender<()>>,
-    ) -> io::Result<Self> {
-        Self::with_abstract_socket(
-            config,
-            quinn::TokioRuntime.wrap_udp_socket(socket)?,
-            memory_bytes,
-            release,
-        )
+        obfs: Option<&crate::config::quic_client::Obfuscation>,
+    ) -> io::Result<(Self, oneshot::Receiver<()>)> {
+        let socket = quinn::TokioRuntime.wrap_udp_socket(socket)?;
+        let socket = match obfs {
+            Some(obfs) => {
+                crate::quic_client::salamander::Salamander::wrap(socket, obfs.password().clone())
+            }
+            None => socket,
+        };
+        let (release, released) = oneshot::channel();
+        let endpoint =
+            Self::with_abstract_socket(Some(config), socket, memory_bytes, Some(release))?;
+        Ok((endpoint, released))
     }
 
     pub(crate) fn with_abstract_socket(
@@ -332,7 +341,7 @@ impl UdpPoller for MemoryPoller {
 }
 
 #[cfg(test)]
-pub(crate) use tests::{test_endpoints, test_endpoints_with_config};
+pub(crate) use tests::{configs as test_configs, test_endpoints, test_endpoints_with_config};
 
 #[cfg(test)]
 mod tests;

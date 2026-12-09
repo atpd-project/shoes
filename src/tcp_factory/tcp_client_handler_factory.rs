@@ -268,7 +268,8 @@ pub(crate) fn create_with_hop_context(
             username,
             password,
             padding,
-        } => create_naive_handler(username, password, padding),
+            udp_enabled,
+        } => create_naive_handler(username, password, padding, udp_enabled),
     }
 }
 
@@ -651,10 +652,11 @@ fn create_naive_handler(
     username: String,
     password: String,
     padding: bool,
+    udp_enabled: bool,
 ) -> std::io::Result<Box<dyn TcpClientHandler>> {
-    Ok(Box::new(NaiveProxyTcpClientHandler::new(
-        &username, &password, padding,
-    )))
+    Ok(Box::new(
+        NaiveProxyTcpClientHandler::new(&username, &password, padding).with_udp(udp_enabled),
+    ))
 }
 
 pub fn create_tcp_client_proxy_selector(

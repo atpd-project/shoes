@@ -34,6 +34,7 @@ protocol:
   username: string             # Basic Auth username
   password: string             # Basic Auth password
   padding: true                # Default: true (enables padding protocol)
+  udp_enabled: true            # Default: true (enables UDP over TCP)
 ```
 
 经过同一代理路径的隧道共享一个连接，并发首次请求也是如此。服务器在该连接上不再接受更多隧道时，新隧道最多等待五秒让其他隧道关闭，然后打开第二个连接。Shoes 最多保留 16 个可复用连接，每条路径一个。

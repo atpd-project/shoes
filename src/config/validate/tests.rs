@@ -2914,7 +2914,10 @@ fn snell_users_need_aes_128_gcm() {
     )
     .unwrap();
     let error = validate_server_auth(&config).unwrap_err().to_string();
-    assert!(error.contains("Snell users require cipher aes-128-gcm"), "{error}");
+    assert!(
+        error.contains("Snell users require cipher aes-128-gcm"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -3010,20 +3013,18 @@ fn snell_client_configuration_validation() {
                     }
                 }
             }
-            Err(err) => {
-                match expected {
-                    Some(msg) => {
-                        assert!(
-                            err.to_string().contains(msg),
-                            "{}: expected '{}', got '{}'",
-                            value,
-                            msg,
-                            err
-                        );
-                    }
-                    None => panic!("{}: expected ok deserialization, got {}", value, err),
+            Err(err) => match expected {
+                Some(msg) => {
+                    assert!(
+                        err.to_string().contains(msg),
+                        "{}: expected '{}', got '{}'",
+                        value,
+                        msg,
+                        err
+                    );
                 }
-            }
+                None => panic!("{}: expected ok deserialization, got {}", value, err),
+            },
         }
     }
 }
@@ -3124,20 +3125,18 @@ fn snell_obfs_configuration_validation() {
                     }
                 }
             }
-            Err(err) => {
-                match expected {
-                    Some(msg) => {
-                        assert!(
-                            err.to_string().contains(msg),
-                            "{}: expected '{}', got '{}'",
-                            value,
-                            msg,
-                            err
-                        );
-                    }
-                    None => panic!("{}: expected ok deserialization, got {}", value, err),
+            Err(err) => match expected {
+                Some(msg) => {
+                    assert!(
+                        err.to_string().contains(msg),
+                        "{}: expected '{}', got '{}'",
+                        value,
+                        msg,
+                        err
+                    );
                 }
-            }
+                None => panic!("{}: expected ok deserialization, got {}", value, err),
+            },
         }
     }
 
@@ -3183,17 +3182,15 @@ fn snell_obfs_configuration_validation() {
                     }
                 }
             }
-            Err(err) => {
-                match expected {
-                    Some(msg) => {
-                        assert!(
-                            err.to_string().contains(msg),
-                            "{yaml}: expected '{msg}', got '{err}'"
-                        );
-                    }
-                    None => panic!("{yaml}: expected ok deserialization, got {err}"),
+            Err(err) => match expected {
+                Some(msg) => {
+                    assert!(
+                        err.to_string().contains(msg),
+                        "{yaml}: expected '{msg}', got '{err}'"
+                    );
                 }
-            }
+                None => panic!("{yaml}: expected ok deserialization, got {err}"),
+            },
         }
     }
 }
