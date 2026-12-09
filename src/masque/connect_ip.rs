@@ -963,8 +963,30 @@ where
                     return Ok(());
                 };
                 idle_sleep.as_mut().reset(Instant::now() + IP_IDLE_TIMEOUT);
-                let frame = encode_capsule(&Capsule::Datagram(encode_context0_datagram(&pkt)));
-                super::send_h1_data(&mut io, &frame).await?;
+                const H1_OUTBOUND_BATCH_LIMIT: usize = 64;
+                const H1_OUTBOUND_BATCH_MAX_BYTES: usize = 128 * 1024;
+                let first = encode_capsule(&Capsule::Datagram(encode_context0_datagram(&pkt)));
+                if let Ok(second_pkt) = outbound_rx.try_recv() {
+                    let mut batch = Vec::with_capacity(first.len() * 2);
+                    batch.extend_from_slice(&first);
+                    batch.extend_from_slice(&encode_capsule(&Capsule::Datagram(
+                        encode_context0_datagram(&second_pkt),
+                    )));
+                    for _ in 2..H1_OUTBOUND_BATCH_LIMIT {
+                        if batch.len() >= H1_OUTBOUND_BATCH_MAX_BYTES {
+                            break;
+                        }
+                        let Ok(next_pkt) = outbound_rx.try_recv() else {
+                            break;
+                        };
+                        batch.extend_from_slice(&encode_capsule(&Capsule::Datagram(
+                            encode_context0_datagram(&next_pkt),
+                        )));
+                    }
+                    super::send_h1_data(&mut io, &batch).await?;
+                } else {
+                    super::send_h1_data(&mut io, &first).await?;
+                }
             }
         }
     }
