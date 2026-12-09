@@ -111,12 +111,76 @@ fn managed_validation_has_no_state_or_network_side_effects() {
     for challenge in [
         "type: http01, listen: ['127.0.0.1:18080']",
         "type: tls_alpn01",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain'",
+        "type: acmedns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain', propagation_delay: 10",
     ] {
         let yaml = managed_yaml(&state, challenge, "certificate_source: public");
         let validated = compile(&yaml).unwrap();
         assert_eq!(validated.certificates.len(), 1);
         assert!(validated.certificates[0].current().is_none());
         assert!(!state.exists());
+    }
+}
+
+#[test]
+fn acme_dns_rejects_more_than_two_domains_and_redacts_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let challenge = "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'hunter2-secret', subdomain: 'uuid-subdomain'";
+    let yaml = managed_yaml(&dir.path().join("state"), challenge, "certificate_source: public");
+    let three = yaml.replace("domains: [proxy.test]", "domains: [proxy.test, a.proxy.test, b.proxy.test]");
+    assert!(compile(&three).err().unwrap().to_string().contains("at most 2 domains"));
+    let config: ChallengeConfig = serde_yaml::from_str(&format!("{{ {challenge} }}")).unwrap();
+    assert!(!format!("{config:?}").contains("hunter2-secret"));
+}
+
+#[test]
+fn wildcard_domains_require_acme_dns_and_cover_one_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let dns = "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain'";
+    let wildcard = |challenge: &str| {
+        managed_yaml(&state, challenge, "certificate_source: public")
+            .replace("domains: [proxy.test]", "domains: [proxy.test, '*.proxy.test']")
+    };
+    assert!(compile(&wildcard(dns)).is_ok());
+    assert!(compile(&wildcard("type: http01, listen: ['127.0.0.1:18080']")).is_err());
+    assert!(compile(&wildcard("type: tls_alpn01")).is_err());
+    for bad in ["'*.test'", "'*.*.proxy.test'", "'a.*.proxy.test'"] {
+        let yaml = managed_yaml(&state, dns, "certificate_source: public")
+            .replace("domains: [proxy.test]", &format!("domains: [{bad}]"));
+        assert!(compile(&yaml).is_err(), "unexpectedly accepted {bad}");
+    }
+    // A wildcard-only source serves one-label subdomains, not the apex.
+    let only = |sni: &str| {
+        managed_yaml(&state, dns, "certificate_source: public")
+            .replace("domains: [proxy.test]", "domains: ['*.proxy.test']")
+            .replace("      proxy.test:", &format!("      {sni}:"))
+    };
+    assert!(compile(&only("a.proxy.test")).is_ok());
+    assert!(compile(&only("proxy.test")).is_err());
+    assert!(compile(&only("a.b.proxy.test")).is_err());
+}
+
+#[test]
+fn managed_validation_rejects_invalid_acme_dns_configs() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("not-created");
+    for bad_challenge in [
+        "type: acme_dns, server_url: 'https://auth.example.com', username: '', password: 'secret', subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: '   ', password: 'secret', subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: \"user\\nname\", password: 'secret', subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: '', subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: ''",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: '   '",
+        "type: acme_dns, server_url: 'ftp://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com#fragment', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain', propagation_delay: 301",
+        "type: acme_dns, server_url: 'https://auth.example.com/acme?x=1', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: \"se\\u0007cret\", subdomain: 'uuid-subdomain'",
+        "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid.subdomain'",
+    ] {
+        let yaml = managed_yaml(&state, bad_challenge, "certificate_source: public");
+        assert!(compile(&yaml).is_err(), "unexpectedly accepted: {bad_challenge}");
     }
 }
 

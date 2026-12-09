@@ -28,12 +28,18 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(100 * 365 * 24 * 3600);
 mod tests;
 
 pub(super) fn validate_url(value: &str) -> io::Result<url::Url> {
+    validate_url_for(value, "ACME")
+}
+
+pub(super) fn validate_url_for(value: &str, service: &str) -> io::Result<url::Url> {
     // instant-acme builds requests from the original string, not Url's normalized form.
-    let uri: http::Uri = value.parse().map_err(|_| invalid("invalid ACME URL"))?;
+    let uri: http::Uri = value
+        .parse()
+        .map_err(|_| invalid(&format!("invalid {service} URL")))?;
     if uri.scheme().is_none() || uri.authority().is_none() {
-        return Err(invalid("invalid ACME URL"));
+        return Err(invalid(&format!("invalid {service} URL")));
     }
-    let url = url::Url::parse(value).map_err(|_| invalid("invalid ACME URL"))?;
+    let url = url::Url::parse(value).map_err(|_| invalid(&format!("invalid {service} URL")))?;
     let loopback = url.host_str().is_some_and(|host| {
         host.trim_matches(['[', ']'])
             .parse::<std::net::IpAddr>()
@@ -45,9 +51,9 @@ pub(super) fn validate_url(value: &str) -> io::Result<url::Url> {
         || url.password().is_some()
         || url.fragment().is_some()
     {
-        return Err(invalid(
-            "ACME requires HTTPS (HTTP is allowed only for a numeric loopback test CA), without credentials or fragments",
-        ));
+        return Err(invalid(&format!(
+            "{service} requires HTTPS (HTTP is allowed only for a numeric loopback test endpoint), without credentials or fragments"
+        )));
     }
     Ok(url)
 }
@@ -216,6 +222,165 @@ impl HttpClient {
     }
 }
 
+async fn connect_stream(
+    url: &url::Url,
+    tls: &Arc<rustls::ClientConfig>,
+    service: &str,
+) -> io::Result<Box<dyn crate::async_stream::AsyncStream>> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| invalid(&format!("{service} URL has no host")))?
+        .trim_matches(['[', ']']);
+    let location = crate::address::NetLocation::new(
+        crate::address::Address::from(host)?,
+        url.port_or_known_default().unwrap(),
+    );
+    let addresses = crate::resolver::Resolver::resolve_location(
+        &crate::resolver::NativeResolver::new(),
+        &location,
+    )
+    .await?;
+    let mut stream = None;
+    for address in addresses.into_iter().take(8) {
+        let socket = crate::socket_util::new_tcp_socket(None, address.is_ipv6())?;
+        if let Ok(Ok(connected)) =
+            tokio::time::timeout(Duration::from_secs(5), socket.connect(address)).await
+        {
+            stream = Some(connected);
+            break;
+        }
+    }
+    let stream = stream.ok_or_else(|| io::Error::other(format!("{service} connection failed")))?;
+    if url.scheme() == "https" {
+        let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+            .map_err(|_| invalid(&format!("invalid {service} TLS hostname")))?;
+        let connection = rustls::ClientConnection::new(tls.clone(), name)
+            .map_err(io::Error::other)?;
+        Ok(Box::new(
+            crate::crypto::CryptoTlsStream::handshake(
+                stream,
+                crate::crypto::TlsConnection::new(connection),
+                crate::crypto::TlsReadMode::Stream,
+                &[],
+            )
+            .await?,
+        ))
+    } else {
+        Ok(Box::new(stream))
+    }
+}
+
+/// Sends one request over a fresh HTTP/1 connection; `on_head` runs before the body is read.
+async fn send_http1<B>(
+    stream: Box<dyn crate::async_stream::AsyncStream>,
+    request: http::Request<B>,
+    service: &str,
+    on_head: impl FnOnce(&http::response::Parts) -> io::Result<()>,
+) -> io::Result<(http::response::Parts, Bytes)>
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
+        .max_buf_size(32 * 1024)
+        .handshake(hyper_util::rt::TokioIo::new(stream))
+        .await
+        .map_err(io::Error::other)?;
+    let response = async {
+        let response = sender
+            .send_request(request)
+            .await
+            .map_err(io::Error::other)?;
+        let (parts, body) = response.into_parts();
+        if parts
+            .headers
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.as_bytes().len() + 4)
+            .sum::<usize>()
+            > 32 * 1024
+        {
+            return Err(io::Error::other(format!(
+                "{service} response headers exceed 32 KiB"
+            )));
+        }
+        on_head(&parts)?;
+        let bytes = Limited::new(body, MAX_RESPONSE)
+            .collect()
+            .await
+            .map_err(|_| io::Error::other(format!("{service} response failed or exceeded 1 MiB")))?
+            .to_bytes();
+        Ok::<_, io::Error>((parts, bytes))
+    };
+    tokio::pin!(response, connection);
+    tokio::select! {
+        result = &mut response => result,
+        result = &mut connection => {
+            result.map_err(io::Error::other)?;
+            response.await
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct AcmeDnsPayload<'a> {
+    subdomain: &'a str,
+    txt: &'a str,
+}
+
+pub(super) async fn update_acme_dns(
+    tls: Arc<rustls::ClientConfig>,
+    server_url: &str,
+    username: &str,
+    password: &str,
+    subdomain: &str,
+    txt: &str,
+) -> io::Result<()> {
+    let mut url = validate_url_for(server_url, "ACME-DNS")?;
+    if url.query().is_some() {
+        return Err(invalid("ACME-DNS server_url must not contain a query string"));
+    }
+    url.path_segments_mut()
+        .map_err(|()| invalid("invalid ACME-DNS server_url"))?
+        .pop_if_empty();
+    if url.path_segments().and_then(|mut s| s.next_back()) != Some("update") {
+        url.path_segments_mut()
+            .map_err(|()| invalid("invalid ACME-DNS server_url"))?
+            .push("update");
+    }
+    let authority = url[url::Position::BeforeHost..url::Position::AfterPort].to_owned();
+    let path_and_query = url.path().to_owned();
+
+    let payload = serde_json::to_vec(&AcmeDnsPayload { subdomain, txt })
+        .map_err(|e| io::Error::other(format!("failed to serialize ACME-DNS payload: {e}")))?;
+
+    let request = http::Request::builder()
+        .method("POST")
+        .uri(path_and_query)
+        .header(http::header::HOST, authority)
+        .header("X-Api-User", username)
+        .header("X-Api-Key", password)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(http::header::CONNECTION, "close")
+        .body(Full::new(Bytes::from(payload)))
+        .map_err(|e| io::Error::other(format!("failed to build ACME-DNS request: {e}")))?;
+
+    tokio::time::timeout(REQUEST_TIMEOUT, async {
+        let stream = connect_stream(&url, &tls, "ACME-DNS").await?;
+        let (parts, _) = send_http1(stream, request, "ACME-DNS", |_| Ok(())).await?;
+        // Never log the remote body; the status is enough to diagnose.
+        if !parts.status.is_success() {
+            return Err(io::Error::other(format!(
+                "ACME-DNS update returned HTTP {}",
+                parts.status
+            )));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ACME-DNS request timed out"))?
+}
+
 impl instant_acme::HttpClient for HttpClient {
     fn request(
         &self,
@@ -238,47 +403,7 @@ impl instant_acme::HttpClient for HttpClient {
                         "ACME HTTPS directory cannot downgrade to HTTP endpoints",
                     ));
                 }
-                let host = url
-                    .host_str()
-                    .ok_or_else(|| invalid("ACME URL has no host"))?
-                    .trim_matches(['[', ']']);
-                let location = crate::address::NetLocation::new(
-                    crate::address::Address::from(host)?,
-                    url.port_or_known_default().unwrap(),
-                );
-                let addresses = crate::resolver::Resolver::resolve_location(
-                    &crate::resolver::NativeResolver::new(),
-                    &location,
-                )
-                .await?;
-                let mut stream = None;
-                for address in addresses.into_iter().take(8) {
-                    let socket = crate::socket_util::new_tcp_socket(None, address.is_ipv6())?;
-                    if let Ok(Ok(connected)) =
-                        tokio::time::timeout(Duration::from_secs(5), socket.connect(address)).await
-                    {
-                        stream = Some(connected);
-                        break;
-                    }
-                }
-                let stream = stream.ok_or_else(|| io::Error::other("ACME connection failed"))?;
-                let stream: Box<dyn crate::async_stream::AsyncStream> = if url.scheme() == "https" {
-                    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
-                        .map_err(|_| invalid("invalid ACME TLS hostname"))?;
-                    let connection = rustls::ClientConnection::new(client.tls.clone(), name)
-                        .map_err(io::Error::other)?;
-                    Box::new(
-                        crate::crypto::CryptoTlsStream::handshake(
-                            stream,
-                            crate::crypto::TlsConnection::new(connection),
-                            crate::crypto::TlsReadMode::Stream,
-                            &[],
-                        )
-                        .await?,
-                    )
-                } else {
-                    Box::new(stream)
-                };
+                let stream = connect_stream(&url, &client.tls, "ACME").await?;
                 let authority = request
                     .uri()
                     .authority()
@@ -306,52 +431,21 @@ impl instant_acme::HttpClient for HttpClient {
                     .map_or("/", |path| path.as_str())
                     .parse()
                     .map_err(|_| invalid("invalid ACME path"))?;
-                let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
-                    .max_buf_size(32 * 1024)
-                    .handshake(hyper_util::rt::TokioIo::new(stream))
-                    .await
-                    .map_err(io::Error::other)?;
-                let response = async {
-                    let response = sender
-                        .send_request(request)
-                        .await
-                        .map_err(io::Error::other)?;
-                    let (parts, body) = response.into_parts();
-                    if parts
-                        .headers
-                        .iter()
-                        .map(|(name, value)| name.as_str().len() + value.as_bytes().len() + 4)
-                        .sum::<usize>()
-                        > 32 * 1024
-                    {
-                        return Err(io::Error::other("ACME response headers exceed 32 KiB"));
-                    }
-                    let retry_after = parse_retry_after(&parts.headers)?;
+                let (parts, bytes) = send_http1(stream, request, "ACME", |parts| {
                     *client.last.lock() = Some(ResponseMetadata {
                         url: request_url,
                         status: parts.status,
-                        retry_after,
+                        retry_after: parse_retry_after(&parts.headers)?,
                     });
-                    let bytes = Limited::new(body, MAX_RESPONSE)
-                        .collect()
-                        .await
-                        .map_err(|_| io::Error::other("ACME response failed or exceeded 1 MiB"))?
-                        .to_bytes();
-                    if is_directory {
-                        validate_directory(parts.status, &bytes, client.terms.as_deref())?;
-                    }
-                    Ok::<_, io::Error>(instant_acme::BytesResponse::from(
-                        http::Response::from_parts(parts, Full::new(bytes)),
-                    ))
-                };
-                tokio::pin!(response, connection);
-                tokio::select! {
-                    result = &mut response => result,
-                    result = &mut connection => {
-                        result.map_err(io::Error::other)?;
-                        response.await
-                    }
+                    Ok(())
+                })
+                .await?;
+                if is_directory {
+                    validate_directory(parts.status, &bytes, client.terms.as_deref())?;
                 }
+                Ok(instant_acme::BytesResponse::from(
+                    http::Response::from_parts(parts, Full::new(bytes)),
+                ))
             })
             .await;
             result
@@ -1071,6 +1165,12 @@ impl Scheduler {
         deadline: tokio::time::Instant,
     ) -> Result<(), Failure> {
         let client = self.client(config)?;
+        let acme_dns_tls = if matches!(config.challenge, ChallengeConfig::AcmeDns { .. }) {
+            Some(client_tls(None).map_err(|error| instant_acme::Error::Other(Box::new(error)))?)
+        } else {
+            None
+        };
+        let mut dns_published = false;
         let mut authorizations = order.authorizations();
         loop {
             let (authorization, response) = client
@@ -1099,9 +1199,10 @@ impl Scheduler {
                 });
             }
             Self::defer_hint(config, state, response)?;
-            let kind = match config.challenge {
+            let kind = match &config.challenge {
                 ChallengeConfig::Http01 { .. } => ChallengeType::Http01,
                 ChallengeConfig::TlsAlpn01 => ChallengeType::TlsAlpn01,
+                ChallengeConfig::AcmeDns { .. } => ChallengeType::Dns01,
             };
             let mut challenge =
                 authorization
@@ -1139,6 +1240,33 @@ impl Scheduler {
                 return Err(instant_acme::Error::Str("CA returned invalid challenge token").into());
             }
             let authorization = challenge.key_authorization();
+            if let ChallengeConfig::AcmeDns {
+                server_url,
+                username,
+                password,
+                subdomain,
+                ..
+            } = &config.challenge
+            {
+                // Publish every TXT value now; challenges are marked ready after one shared wait below.
+                if challenge.status == ChallengeStatus::Pending {
+                    update_acme_dns(
+                        acme_dns_tls
+                            .as_ref()
+                            .expect("acme-dns TLS config initialized")
+                            .clone(),
+                        server_url,
+                        username,
+                        &password.0,
+                        subdomain,
+                        &authorization.dns_value(),
+                    )
+                    .await
+                    .map_err(|error| instant_acme::Error::Other(Box::new(error)))?;
+                    dns_published = true;
+                }
+                continue;
+            }
             let tls = if kind == ChallengeType::TlsAlpn01 {
                 Some(
                     challenge::tls_config(&domain, authorization.digest().as_ref())
@@ -1161,6 +1289,35 @@ impl Scheduler {
             if challenge.status == ChallengeStatus::Pending {
                 let ((), response) = client.perform(deadline, challenge.set_ready()).await?;
                 Self::defer_hint(config, state, response)?;
+            }
+        }
+        if dns_published {
+            if let ChallengeConfig::AcmeDns {
+                propagation_delay: Some(delay),
+                ..
+            } = &config.challenge
+            {
+                let wake = tokio::time::Instant::now() + Duration::from_secs(*delay);
+                tokio::time::sleep_until(wake.min(deadline)).await;
+            }
+            let mut authorizations = order.authorizations();
+            loop {
+                let (authorization, response) = client
+                    .perform(deadline, async { authorizations.next().await.transpose() })
+                    .await?;
+                let Some(mut authorization) = authorization else {
+                    break;
+                };
+                if authorization.status != AuthorizationStatus::Pending {
+                    continue;
+                }
+                Self::defer_hint(config, state, response)?;
+                if let Some(mut challenge) = authorization.challenge(ChallengeType::Dns01)
+                    && challenge.status == ChallengeStatus::Pending
+                {
+                    let ((), response) = client.perform(deadline, challenge.set_ready()).await?;
+                    Self::defer_hint(config, state, response)?;
+                }
             }
         }
         Ok(())

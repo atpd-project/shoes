@@ -32,6 +32,8 @@ pub struct NamedSource {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+// Parsed once at startup; the size gap between variants does not matter.
+#[allow(clippy::large_enum_variant)]
 pub enum SourceConfig {
     Files { cert: PathBuf, key: PathBuf },
     Acme(AcmeConfig),
@@ -82,8 +84,19 @@ pub struct AcmeConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChallengeConfig {
-    Http01 { listen: Vec<std::net::SocketAddr> },
+    Http01 {
+        listen: Vec<std::net::SocketAddr>,
+    },
     TlsAlpn01,
+    #[serde(rename = "acme_dns", alias = "acmedns")]
+    AcmeDns {
+        server_url: String,
+        username: String,
+        password: crate::config::quic_client::Secret,
+        subdomain: String,
+        #[serde(default)]
+        propagation_delay: Option<u64>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -244,6 +257,15 @@ impl Material {
             digest,
         })
     }
+}
+
+/// True if `name` equals `pattern`, or `pattern` is `*.rest` and `name` is exactly one label above `rest`.
+fn domain_covers(pattern: &str, name: &str) -> bool {
+    pattern == name
+        || pattern.strip_prefix("*.").is_some_and(|rest| {
+            name.split_once('.')
+                .is_some_and(|(label, parent)| !label.is_empty() && label != "*" && parent == rest)
+        })
 }
 
 fn algorithm_matches(
@@ -439,11 +461,14 @@ fn validate_acme(config: &AcmeConfig) -> io::Result<()> {
         return Err(invalid("ACME requires 1 to 100 explicit domains"));
     }
     let mut domains = HashSet::new();
+    // Only DNS-01 can prove control of a wildcard name.
+    let dns01 = matches!(config.challenge, ChallengeConfig::AcmeDns { .. });
     for domain in &config.domains {
+        let name = domain.strip_prefix("*.").filter(|_| dns01).unwrap_or(domain);
         if domain.len() > 253
-            || !domain.contains('.')
-            || domain.parse::<std::net::IpAddr>().is_ok()
-            || domain.split('.').any(|label| {
+            || !name.contains('.')
+            || name.parse::<std::net::IpAddr>().is_ok()
+            || name.split('.').any(|label| {
                 label.is_empty()
                     || label.len() > 63
                     || label.starts_with('-')
@@ -455,7 +480,7 @@ fn validate_acme(config: &AcmeConfig) -> io::Result<()> {
             || !domains.insert(domain)
         {
             return Err(invalid(
-                "ACME domains must be unique lowercase ASCII DNS names; wildcards and IPs are not supported",
+                "ACME domains must be unique lowercase ASCII DNS names; IPs are not supported, and wildcards need the acme_dns challenge",
             ));
         }
     }
@@ -472,6 +497,40 @@ fn validate_acme(config: &AcmeConfig) -> io::Result<()> {
         return Err(invalid(
             "HTTP-01 requires explicit listen addresses with nonzero ports",
         ));
+    }
+    if let ChallengeConfig::AcmeDns {
+        server_url,
+        username,
+        password,
+        subdomain,
+        propagation_delay,
+    } = &config.challenge
+    {
+        let url = acme::validate_url_for(server_url, "ACME-DNS")?;
+        if url.query().is_some() {
+            return Err(invalid("ACME-DNS server_url must not contain a query string"));
+        }
+        if username.trim().is_empty() || http::HeaderValue::from_str(username).is_err() {
+            return Err(invalid("ACME-DNS username must be a non-empty HTTP header value"));
+        }
+        if password.0.trim().is_empty() || http::HeaderValue::from_str(&password.0).is_err() {
+            return Err(invalid("ACME-DNS password must be a non-empty HTTP header value"));
+        }
+        if subdomain.is_empty()
+            || !subdomain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err(invalid("ACME-DNS subdomain must contain only letters, digits and '-'"));
+        }
+        // acme-dns keeps only the 2 newest TXT values per subdomain, and all are published before validation.
+        if config.domains.len() > 2 {
+            return Err(invalid(
+                "ACME-DNS supports at most 2 domains per certificate source; split larger sets across sources",
+            ));
+        }
+        // One wait per order; keep it well inside the 600 s order deadline.
+        if propagation_delay.is_some_and(|delay| delay > 300) {
+            return Err(invalid("ACME-DNS propagation_delay cannot exceed 300 seconds"));
+        }
     }
     if let Some(path) = &config.ca_cert {
         acme::client_tls(Some(path))?;
@@ -778,7 +837,7 @@ pub(crate) fn configure(configs: &mut [Config]) -> io::Result<Vec<Arc<Source>>> 
         if let Some(source) = binding
             && let Spec::Acme(acme) = &source.spec
             && let Some(sni) = sni
-            && !acme.domains.iter().any(|domain| domain == sni)
+            && !acme.domains.iter().any(|domain| domain_covers(domain, sni))
         {
             return Err(invalid(
                 "TLS target SNI is not in certificate_source ACME domains",
