@@ -216,9 +216,20 @@ fn derived_keys() {
         &ShadowsocksTcpClientHandler::new_client(cipher, PASSWORD, false),
         secrets,
     );
-    check(&SnellClientHandler::new(cipher, PASSWORD, false), secrets);
     check(
-        &SnellServerHandler::new(cipher, PASSWORD, false, selector.clone(), resolver.clone()),
+        &SnellClientHandler::new(cipher, PASSWORD, false, None, None),
+        secrets,
+    );
+    check(
+        &SnellServerHandler::new(
+            cipher,
+            PASSWORD,
+            false,
+            selector.clone(),
+            resolver.clone(),
+            None,
+            None,
+        ),
         secrets,
     );
     check(

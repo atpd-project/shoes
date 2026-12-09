@@ -307,6 +307,8 @@ fn create_snell_handler(
             cipher,
             &password,
             udp_enabled,
+            None,
+            None,
         ))),
         ShadowsocksConfig::Aead2022 { .. } => {
             panic!(

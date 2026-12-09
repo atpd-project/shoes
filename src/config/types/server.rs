@@ -795,6 +795,10 @@ pub enum ServerProxyConfig {
         password: String,
         #[serde(default = "default_true")]
         udp_enabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
     },
     Vless {
         #[serde(deserialize_with = "crate::option_util::deserialize_credential")]
@@ -1011,6 +1015,10 @@ pub enum ResolvedServerProxyConfig {
         cipher: crate::config::Compiled<crate::shadowsocks::ShadowsocksCipher>,
         password: String,
         udp_enabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
     },
     Vless {
         user_id: crate::config::Compiled<[u8; 16]>,

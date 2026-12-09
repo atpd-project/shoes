@@ -6,13 +6,15 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn handlers(udp_enabled: bool) -> (SnellClientHandler, SnellServerHandler) {
     let cipher = || "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
-    let client = SnellClientHandler::new(cipher(), "test", true);
+    let client = SnellClientHandler::new(cipher(), "test", true, None, None);
     let server = SnellServerHandler::new(
         cipher(),
         "test",
         udp_enabled,
         Arc::new(ClientProxySelector::new(vec![])),
         Arc::new(crate::resolver::NativeResolver::new()),
+        None,
+        None,
     );
     (client, server)
 }

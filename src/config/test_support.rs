@@ -192,10 +192,14 @@ impl Inline for ResolvedServerProxyConfig {
                 cipher,
                 password,
                 udp_enabled,
+                version,
+                mode,
             } => Self::Snell {
                 cipher: Compiled::new(cipher.clone(), cipher.parse().unwrap()),
                 password,
                 udp_enabled,
+                version,
+                mode,
             },
             ServerProxyConfig::Vless {
                 user_id,

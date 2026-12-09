@@ -599,10 +599,14 @@ pub(super) fn resolve_server_proxy_config(
             cipher,
             password,
             udp_enabled,
+            version,
+            mode,
         } => ResolvedServerProxyConfig::Snell {
             cipher: Compiled::new(cipher.clone(), cipher.parse()?),
             password,
             udp_enabled,
+            version,
+            mode,
         },
         ServerProxyConfig::Vless {
             user_id,
