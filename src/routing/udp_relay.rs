@@ -18,7 +18,7 @@ use crate::resolver::Resolver;
 
 use super::{ServerStream, run_udp_routing};
 
-const QUEUE_SIZE: usize = 4;
+const QUEUE_SIZE: usize = 256;
 type Reply = (Vec<u8>, NetLocation);
 
 /// Channel transport for QUIC associations using the shared routing and proxy-chain machinery.

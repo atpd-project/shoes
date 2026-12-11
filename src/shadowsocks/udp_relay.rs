@@ -119,7 +119,7 @@ pub async fn run_shadowsocks_udp_listener(
                     let session_key = SessionKey::Legacy(client_addr);
                     if let Some(session) = sessions.get_mut(&session_key) {
                         *session.client_addr.lock() = client_addr;
-                        let _ = session.relay.send_to(Bytes::copy_from_slice(&payload), target);
+                        let _ = session.relay.send_to(Bytes::from(payload), target);
                     } else {
                         evict_sessions_if_full(&mut sessions, MAX_UDP_SESSIONS);
                         let relay = match UdpRelay::new(
@@ -134,7 +134,7 @@ pub async fn run_shadowsocks_udp_listener(
                             }
                         };
 
-                        let _ = relay.send_to(Bytes::copy_from_slice(&payload), target);
+                        let _ = relay.send_to(Bytes::from(payload), target);
 
                         let socket_clone = socket.clone();
                         let relay_clone = relay.clone();
@@ -186,7 +186,7 @@ pub async fn run_shadowsocks_udp_listener(
                             continue;
                         }
                         *session.client_addr.lock() = client_addr;
-                        let _ = session.relay.send_to(Bytes::copy_from_slice(&dec.payload), dec.target);
+                        let _ = session.relay.send_to(Bytes::from(dec.payload), dec.target);
                     } else {
                         evict_sessions_if_full(&mut sessions, MAX_UDP_SESSIONS);
                         let mut filter = SlidingWindowFilter::new();
@@ -204,7 +204,7 @@ pub async fn run_shadowsocks_udp_listener(
                             }
                         };
 
-                        let _ = relay.send_to(Bytes::copy_from_slice(&dec.payload), dec.target);
+                        let _ = relay.send_to(Bytes::from(dec.payload), dec.target);
 
                         let mut rng = rand::rng();
                         let mut server_session_bytes = [0u8; 8];

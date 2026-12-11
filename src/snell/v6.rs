@@ -57,9 +57,12 @@ const NONCE_LEN: usize = 12;
 /// Userspace read buffer on the underlying stream (see `v4`).
 const READ_BUFFER_SIZE: usize = 64 * 1024;
 
-/// Caller bytes taken per `poll_write`; bounds the staging buffer, which is
-/// kept across writes.
-const WRITE_CHUNK: usize = 16 * 1024;
+/// Caller bytes taken per `poll_write`; matches `MAX_RECORD_PAYLOAD` so bulk
+/// transfers fill whole records before entering the staging buffer.
+const WRITE_CHUNK: usize = MAX_RECORD_PAYLOAD;
+
+/// Staging budget before `poll_write` applies backpressure to its caller.
+const SEND_BUF_CAP: usize = WRITE_CHUNK + 8 * 1024;
 
 /// Record framing, as configured by the server's `mode` key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -254,6 +257,17 @@ impl SendHalf {
 
     fn has_unsent(&self) -> bool {
         self.sent < self.out.len()
+    }
+
+    fn compact(&mut self) {
+        if self.sent > 0 {
+            let remaining = self.out.len() - self.sent;
+            if remaining > 0 {
+                self.out.copy_within(self.sent.., 0);
+            }
+            self.out.truncate(remaining);
+            self.sent = 0;
+        }
     }
 
     /// Payload budget of the next record. Shaped framing ramps it; every
@@ -625,6 +639,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> V6Conn<S> {
         Poll::Ready(Ok(()))
     }
 
+    /// Flush as many staged bytes as the transport accepts without blocking.
+    fn poll_write_ready_bytes(&mut self, cx: &mut Context<'_>) -> io::Result<()> {
+        let send = &mut self.send;
+        while send.has_unsent() {
+            match Pin::new(&mut self.io).poll_write(cx, &send.out[send.sent..]) {
+                Poll::Ready(Ok(0)) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "snell v6: transport accepted no bytes",
+                    ));
+                }
+                Poll::Ready(Ok(n)) => send.sent += n,
+                Poll::Ready(Err(e)) => return Err(e),
+                Poll::Pending => return Ok(()),
+            }
+        }
+        send.out.clear();
+        send.sent = 0;
+        Ok(())
+    }
+
     /// Put a still-deferred request on the wire by itself: the server
     /// answers nothing until it has one.
     fn poll_send_request(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -677,33 +712,45 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for V6Conn<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for V6Conn<S> {
-    /// Stages the (capped) input as records and sends them. If the transport
-    /// pends, the records stay staged and the next call — whatever its
-    /// input — finishes them and reports this input's count, as `V4Conn`
-    /// does. An empty `buf` stages a zero chunk (behind a deferred request)
-    /// and reports `Ok(0)`.
+    /// Stages the (capped) input as records and flushes whatever the transport
+    /// accepts without blocking, applying backpressure once the staging buffer
+    /// reaches `SEND_BUF_CAP`. An empty `buf` drains staged bytes, stages a
+    /// zero chunk (behind a deferred request), and reports `Ok(0)`.
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = &mut *self;
-        ready!(this.poll_send_out(cx))?;
-        if let Some(n) = this.send.owed.take() {
-            return Poll::Ready(Ok(n));
-        }
         let now = unix_now();
-        let n = if buf.is_empty() {
+        if buf.is_empty() {
+            ready!(this.poll_send_out(cx))?;
             this.send.push_zero_chunk(&this.framing, now)?;
-            0
-        } else {
-            let n = buf.len().min(WRITE_CHUNK);
-            this.send.push_stream(&this.framing, &buf[..n], now)?;
-            n
-        };
-        this.send.owed = Some(n);
-        ready!(this.poll_send_out(cx))?;
-        this.send.owed = None;
+            this.poll_write_ready_bytes(cx)?;
+            return Poll::Ready(Ok(0));
+        }
+
+        this.send.compact();
+        while this.send.out.len() >= SEND_BUF_CAP {
+            match Pin::new(&mut this.io).poll_write(cx, &this.send.out[this.send.sent..]) {
+                Poll::Ready(Ok(0)) => {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "snell v6: transport accepted no bytes",
+                    )));
+                }
+                Poll::Ready(Ok(n)) => {
+                    this.send.sent += n;
+                    this.send.compact();
+                }
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+
+        let n = buf.len().min(WRITE_CHUNK);
+        this.send.push_stream(&this.framing, &buf[..n], now)?;
+        this.poll_write_ready_bytes(cx)?;
         Poll::Ready(Ok(n))
     }
 
