@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.4.9
+
+- Raised default `UdpRelay` queue size from 4 to 256 and switched Shadowsocks UDP relay packet forwarding to zero-copy `Bytes::from`, eliminating silent drops under high-PPS UDP bursts.
+- Raised Snell v6 `WRITE_CHUNK` from 16 KiB to `MAX_RECORD_PAYLOAD` (65,535 bytes) with staging buffer compaction, removing 4x framing/encryption/syscall overhead on downlink streams.
+
 ## v0.4.8
 
 - Hardened gRPC Gun transport: rejected malformed or overflowing protobuf varints, validated 4-byte gRPC frame lengths, matched HTTP/2 `:authority` before `Host`, and enforced global stream admission (`REFUSED_STREAM`) before sending `200 OK`.
