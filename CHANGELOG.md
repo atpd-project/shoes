@@ -39,6 +39,11 @@
 - Updated [Tokio](https://github.com/tokio-rs/tokio/releases/tag/tokio-1.55.0) to fix missed wakeups, lost permits during shutdown and short reads that could stall pipes.
 - Updated AWS-LC to fix undefined behavior in AES key setup and improve key cleanup. On builds using jemalloc, [version 5.4](https://github.com/tikv/jemallocator/releases/tag/0.8.0) now adjusts thread caches automatically and ignores seven retired cache settings.
 
+## v0.4.9
+
+- Raised default `UdpRelay` queue size from 4 to 256 and switched Shadowsocks UDP relay packet forwarding to zero-copy `Bytes::from`, eliminating silent drops under high-PPS UDP bursts.
+- Raised Snell v6 `WRITE_CHUNK` from 16 KiB to `MAX_RECORD_PAYLOAD` (65,535 bytes) with staging buffer compaction, removing 4x framing/encryption/syscall overhead on downlink streams.
+
 ## v0.4.8
 
 - Hardened gRPC Gun transport: rejected malformed or overflowing protobuf varints, validated 4-byte gRPC frame lengths, matched HTTP/2 `:authority` before `Host`, and enforced global stream admission (`REFUSED_STREAM`) before sending `200 OK`.
