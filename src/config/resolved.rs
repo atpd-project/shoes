@@ -74,7 +74,8 @@ pub use server::ResolvedServerProxyConfig;
 pub type ResolvedClientConfig = client::ClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedTlsClientConfig = client::TlsClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedWebsocketClientConfig = client::WebsocketClientRecord<ResolvedClientProxyConfig>;
-pub type ResolvedHttpUpgradeClientConfig = client::HttpUpgradeClientRecord<ResolvedClientProxyConfig>;
+pub type ResolvedHttpUpgradeClientConfig =
+    client::HttpUpgradeClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedGrpcClientConfig = client::GrpcClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedXhttpClientConfig = xhttp::XhttpClientRecord<ResolvedClientProxyConfig>;
 pub type ResolvedXhttpServerConfig = xhttp::XhttpServerRecord<ResolvedServerProxyConfig>;

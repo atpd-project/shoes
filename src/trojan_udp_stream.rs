@@ -10,7 +10,7 @@ use crate::async_stream::{
     AsyncWriteSourcedMessage,
 };
 use crate::slide_buffer::SlideBuffer;
-use crate::uot::socks_addr::{parse_socks_packet_address, write_socks_packet_address};
+use crate::uot::PacketAddress;
 use crate::util::allocate_vec;
 
 /// Buffer capacity for Trojan UDP frames.
@@ -28,7 +28,7 @@ pub const TROJAN_UDP_BUFFER_SIZE: usize = 65535 + 263 + 762;
 pub fn parse_trojan_packet_frame(
     data: &[u8],
 ) -> std::io::Result<Option<(NetLocation, usize, usize)>> {
-    let (location, addr_len) = match parse_socks_packet_address(data)? {
+    let (location, addr_len) = match PacketAddress::SOCKS.parse(data)? {
         Some(res) => res,
         None => return Ok(None),
     };
@@ -74,7 +74,7 @@ pub fn write_trojan_packet_frame(
         ));
     }
 
-    let addr_len = write_socks_packet_address(buf, addr)?;
+    let addr_len = PacketAddress::SOCKS.write(buf, addr)?;
     let total_len = addr_len + 4 + payload.len();
 
     if buf.len() < total_len {
@@ -423,12 +423,16 @@ mod tests {
         assert!(parse_trojan_packet_frame(&buf[..7]).unwrap().is_none());
         assert!(parse_trojan_packet_frame(&buf[..9]).unwrap().is_none());
         assert!(parse_trojan_packet_frame(&buf[..11]).unwrap().is_none());
-        assert!(parse_trojan_packet_frame(&buf[..written - 1])
-            .unwrap()
-            .is_none());
-        assert!(parse_trojan_packet_frame(&buf[..written])
-            .unwrap()
-            .is_some());
+        assert!(
+            parse_trojan_packet_frame(&buf[..written - 1])
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            parse_trojan_packet_frame(&buf[..written])
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
@@ -482,8 +486,11 @@ mod tests {
         // 3. Server sends a reply back to client stamped with source = target
         let reply_payload = b"pong dns response";
         futures::future::poll_fn(|cx| {
-            Pin::new(&mut server_stream)
-                .poll_write_sourced_message(cx, reply_payload, &received_dest)
+            Pin::new(&mut server_stream).poll_write_sourced_message(
+                cx,
+                reply_payload,
+                &received_dest,
+            )
         })
         .await
         .unwrap();
@@ -557,8 +564,7 @@ mod tests {
 
         // 3. A retried poll_write_sourced_message while backpressured must return Pending and NOT duplicate
         let retry_pending = futures::future::poll_fn(|cx| {
-            let res =
-                Pin::new(&mut server_stream).poll_write_sourced_message(cx, payload, &target);
+            let res = Pin::new(&mut server_stream).poll_write_sourced_message(cx, payload, &target);
             Poll::Ready(res.is_pending())
         })
         .await;

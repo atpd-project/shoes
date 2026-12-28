@@ -74,7 +74,10 @@ struct CompiledTemplate<V> {
 }
 
 impl<V: Copy + Eq + Hash> CompiledTemplate<V> {
-    fn parse(template: &str, parse_var: fn(&str) -> Result<V, WireError>) -> Result<(Self, HashSet<V>), WireError> {
+    fn parse(
+        template: &str,
+        parse_var: fn(&str) -> Result<V, WireError>,
+    ) -> Result<(Self, HashSet<V>), WireError> {
         if !template.starts_with('/')
             || template.starts_with("//")
             || template.contains('#')
@@ -116,9 +119,9 @@ impl<V: Copy + Eq + Hash> CompiledTemplate<V> {
 
         if let Some(fixed_query) = fixed_query {
             for pair in fixed_query.split('&') {
-                let (name, value) = pair
-                    .split_once('=')
-                    .ok_or_else(|| WireError::InvalidTemplate("malformed query parameter".into()))?;
+                let (name, value) = pair.split_once('=').ok_or_else(|| {
+                    WireError::InvalidTemplate("malformed query parameter".into())
+                })?;
                 if name.is_empty()
                     || name.contains(['{', '}'])
                     || percent_decode_strict(name).is_none()

@@ -955,7 +955,10 @@ async fn pending_source_eviction_drains_before_reused_ip_packet() {
 
         // Both channels are ready before manager.run() executes its first select! poll.
         evict_tx.send(local.ip()).unwrap();
-        input.send(PacketBuffer::copy_from_slice(&buf)).await.unwrap();
+        input
+            .send(PacketBuffer::copy_from_slice(&buf))
+            .await
+            .unwrap();
 
         let mut tasks = tokio::task::JoinSet::new();
         tasks.spawn(manager.run());

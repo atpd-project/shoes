@@ -41,8 +41,8 @@ pub mod xhttp;
 pub use clash_api::{CacheFileConfig, ClashApiConfig, ControlConfig};
 #[allow(unused_imports)]
 pub use client::{
-    ClientConfig, ClientProxyConfig, GrpcClientConfig, H2MuxConfig, HttpUpgradeClientConfig, HttpVersion,
-    TlsClientConfig, WebsocketClientConfig,
+    ClientConfig, ClientProxyConfig, GrpcClientConfig, H2MuxConfig, HttpUpgradeClientConfig,
+    HttpVersion, TlsClientConfig, WebsocketClientConfig,
 };
 pub use common::DEFAULT_REALITY_SHORT_ID;
 pub use dns::{DnsConfig, DnsConfigGroup, DnsServerSpec, ExpandedDnsGroup, ExpandedDnsSpec};
@@ -57,9 +57,9 @@ pub use path_permissions::PathPermissions;
 pub use rules::{ClientChain, ClientChainHop, RuleActionConfig, RuleConfig};
 pub use selection::ConfigSelection;
 pub use server::{
-    GrpcServerConfig, HttpUpgradeServerConfig, RealityServerConfig, ServerConfig, ServerProxyConfig,
-    ShadowTlsServerConfig, ShadowTlsServerHandshakeConfig, SnellUserConfig, TlsServerConfig,
-    WebsocketPingType, WebsocketServerConfig, direct_allow_rule,
+    GrpcServerConfig, HttpUpgradeServerConfig, RealityServerConfig, ServerConfig,
+    ServerProxyConfig, ShadowTlsServerConfig, ShadowTlsServerHandshakeConfig, SnellUserConfig,
+    TlsServerConfig, WebsocketPingType, WebsocketServerConfig, direct_allow_rule,
 };
 pub use shadowsocks::ShadowsocksConfig;
 pub use tls::TlsKeyExchangeGroups;

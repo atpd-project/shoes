@@ -978,8 +978,8 @@ dependencies = [
 
 [[package]]
 name = "h3-datagram"
-version = "0.0.2"
-source = "git+https://github.com/cfal/h3?rev=0044d8a618c6e85c6dc300fec0ddfaa655ac1bb7#0044d8a618c6e85c6dc300fec0ddfaa655ac1bb7"
+version = "0.0.3"
+source = "git+https://github.com/cfal/h3?rev=0499e8647bf4d95d2658370feadeeea900638502#0499e8647bf4d95d2658370feadeeea900638502"
 dependencies = [
  "bytes",
  "h3",

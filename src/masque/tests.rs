@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use crate::config::{MasqueServerConfig, MasqueUserConfig, ResolvedRuleConfig};
 use crate::option_util::NoneOrSome;
 use crate::resolver::{NativeResolver, Resolver};
-use crate::tcp::tcp_client_handler_factory::create_test_selector;
+use crate::tcp_factory::tcp_client_handler_factory::create_test_selector;
 
 use super::MasqueServer;
 use super::auth::MasqueAuth;
@@ -322,9 +322,13 @@ async fn h3_connect_relays_tcp_echo_and_advertises_settings() {
             let _ = masque_srv.serve_h3(conn).await;
         });
 
-        let mut tls_client = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let mut tls_client = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         tls_client.alpn_protocols = vec![b"h3".to_vec()];
         let quic_client_cfg = quinn::ClientConfig::new(Arc::new(
             quinn::crypto::rustls::QuicClientConfig::try_from(tls_client).unwrap(),
@@ -520,7 +524,7 @@ async fn tls_masque_handler_supports_mtls_without_users() {
 
         let protocol_json = serde_json::json!({
             "type": "tls",
-            "default_target": {
+            "default_tls_target": {
                 "cert": server_cert.cert.pem(),
                 "key": server_cert.signing_key.serialize_pem(),
                 "client_ca_certs": [client_cert.cert.pem()],
@@ -531,7 +535,7 @@ async fn tls_masque_handler_supports_mtls_without_users() {
             }
         });
         let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
-        let handler = crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+        let handler = crate::tcp_factory::tcp_server_handler_factory::create_tcp_server_handler(
             protocol, &selector, &resolver, None,
         )
         .unwrap();
@@ -785,9 +789,13 @@ async fn spawn_h3_masque_pair(
         let _ = masque.serve_h3(conn).await;
     });
 
-    let mut tls_client = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut tls_client = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     tls_client.alpn_protocols = vec![b"h3".to_vec()];
     let quic_client_cfg = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(tls_client).unwrap(),
@@ -1949,7 +1957,7 @@ async fn h2_connect_ip_handshake_and_tcp_roundtrip() {
 
         let protocol_json = serde_json::json!({
             "type": "tls",
-            "default_target": {
+            "default_tls_target": {
                 "cert": server_cert.cert.pem(),
                 "key": server_cert.signing_key.serialize_pem(),
                 "protocol": {
@@ -1962,7 +1970,7 @@ async fn h2_connect_ip_handshake_and_tcp_roundtrip() {
             }
         });
         let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
-        let handler = crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+        let handler = crate::tcp_factory::tcp_server_handler_factory::create_tcp_server_handler(
             protocol, &selector, &resolver, None,
         )
         .unwrap();
@@ -2917,9 +2925,13 @@ async fn h3_serve_does_not_deadlock_when_connection_closes_while_request_awaits_
             masque.serve_h3(conn).await
         });
 
-        let mut tls_client = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let mut tls_client = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         tls_client.alpn_protocols = vec![b"h3".to_vec()];
         let quic_client_cfg = quinn::ClientConfig::new(Arc::new(
             quinn::crypto::rustls::QuicClientConfig::try_from(tls_client).unwrap(),
@@ -3076,9 +3088,13 @@ async fn h3_send_data_with_timeout_fails_when_peer_stalls_flow_control() {
             let _ = done_tx.send(err.kind());
         });
 
-        let mut tls_client = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let mut tls_client = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         tls_client.alpn_protocols = vec![b"h3".to_vec()];
         let mut transport = quinn::TransportConfig::default();
         transport.stream_receive_window(256u32.into());
@@ -3360,7 +3376,7 @@ async fn tls_masque_http1_alpn_and_no_alpn_connect_ip_pipelined() {
         // Case 1: unspecified server ALPN negotiates http/1.1 when client offers ["http/1.1"].
         let protocol_json = serde_json::json!({
             "type": "tls",
-            "default_target": {
+            "default_tls_target": {
                 "cert": server_cert.cert.pem(),
                 "key": server_cert.signing_key.serialize_pem(),
                 "protocol": {
@@ -3374,7 +3390,7 @@ async fn tls_masque_http1_alpn_and_no_alpn_connect_ip_pipelined() {
         });
         let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
         let handler: Arc<dyn crate::tcp::tcp_handler::TcpServerHandler> = Arc::from(
-            crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+            crate::tcp_factory::tcp_server_handler_factory::create_tcp_server_handler(
                 protocol,
                 &selector,
                 &resolver,
@@ -3547,7 +3563,7 @@ async fn tls_masque_http1_alpn_and_no_alpn_connect_ip_pipelined() {
         // Case 2: explicit ["http/1.1"] server target handles TLS client sending no ALPN.
         let h1_only_json = serde_json::json!({
             "type": "tls",
-            "default_target": {
+            "default_tls_target": {
                 "cert": server_cert.cert.pem(),
                 "key": server_cert.signing_key.serialize_pem(),
                 "alpn_protocols": ["http/1.1"],
@@ -3561,7 +3577,7 @@ async fn tls_masque_http1_alpn_and_no_alpn_connect_ip_pipelined() {
             }
         });
         let h1_protocol = crate::config::test_support::from_json(h1_only_json).unwrap();
-        let h1_handler = crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+        let h1_handler = crate::tcp_factory::tcp_server_handler_factory::create_tcp_server_handler(
             h1_protocol,
             &selector,
             &resolver,
@@ -3650,7 +3666,7 @@ async fn plain_tcp_masque_h1_and_h2c_connect_ip() {
         });
         let protocol = crate::config::test_support::from_json(protocol_json).unwrap();
         let handler: Arc<dyn crate::tcp::tcp_handler::TcpServerHandler> = Arc::from(
-            crate::tcp::tcp_server_handler_factory::create_tcp_server_handler(
+            crate::tcp_factory::tcp_server_handler_factory::create_tcp_server_handler(
                 protocol,
                 &selector,
                 &resolver,

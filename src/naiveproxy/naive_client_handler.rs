@@ -222,23 +222,27 @@ mod tests {
     };
     use crate::tcp::carrier_dialer::{CarrierDialer, RouteKey};
 
+    #[derive(Debug)]
     struct Route(RouteKey);
+    #[async_trait]
     impl CarrierDialer for Route {
         fn route_key(&self) -> &RouteKey {
             &self.0
         }
+
+        async fn open_stream(&self) -> io::Result<Box<dyn AsyncStream>> {
+            panic!("unexpected dial on a test route")
+        }
     }
 
-    fn transport(
-        key: u8,
-        stream: Option<tokio::io::DuplexStream>,
-    ) -> ClientTransport<'static> {
+    fn transport(key: u8, stream: Option<tokio::io::DuplexStream>) -> ClientTransport<'static> {
         ClientTransport {
-            route: Arc::new(Route(RouteKey(vec![key]))),
+            route: Arc::new(Route(RouteKey(vec![usize::from(key)]))),
             open: Box::pin(async move {
-                Ok(Box::new(
-                    stream.expect("test expected cached session reuse"),
-                ) as Box<dyn AsyncStream>)
+                Ok(
+                    Box::new(stream.expect("test expected cached session reuse"))
+                        as Box<dyn AsyncStream>,
+                )
             }),
         }
     }

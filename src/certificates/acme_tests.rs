@@ -702,13 +702,14 @@ async fn handle(
     let value = match operation {
         "auth" => {
             let auth_status = state.orders[id].auths[auth_idx].status;
-            let overall_status = if state.invalid_authorization || state.orders[id].status == "invalid" {
-                "invalid"
-            } else if auth_status == "valid" {
-                "valid"
-            } else {
-                "pending"
-            };
+            let overall_status =
+                if state.invalid_authorization || state.orders[id].status == "invalid" {
+                    "invalid"
+                } else if auth_status == "valid" {
+                    "valid"
+                } else {
+                    "pending"
+                };
             json!({"identifier":{"type":"dns", "value":state.orders[id].auths[auth_idx].domain},
                 "status": overall_status,
                 "challenges":[{"type":state.kind, "url":auth_url(&state.base, "challenge", id, auth_idx),
@@ -822,7 +823,11 @@ async fn validate_challenge_auth(
     }
     let mut state = state.lock();
     state.orders[id].auths[auth_idx].status = "valid";
-    if state.orders[id].auths.iter().all(|auth| auth.status == "valid") {
+    if state.orders[id]
+        .auths
+        .iter()
+        .all(|auth| auth.status == "valid")
+    {
         state.orders[id].status = "ready";
     }
     Ok(())
@@ -2675,7 +2680,10 @@ async fn acme_dns_client_update_and_error_handling() {
     .await
     .unwrap_err();
     assert!(err.to_string().contains("HTTP 500"), "{err}");
-    assert!(!err.to_string().contains("error status"), "remote body leaked: {err}");
+    assert!(
+        !err.to_string().contains("error status"),
+        "remote body leaked: {err}"
+    );
 
     // 4. URL validation reports ACME-DNS label
     let err = update_acme_dns(
@@ -2688,7 +2696,10 @@ async fn acme_dns_client_update_and_error_handling() {
     )
     .await
     .unwrap_err();
-    assert!(err.to_string().starts_with("ACME-DNS requires HTTPS"), "{err}");
+    assert!(
+        err.to_string().starts_with("ACME-DNS requires HTTPS"),
+        "{err}"
+    );
 
     // 5. URL path variants: server_url with trailing slash or with /update
     mock.status_code.store(200, Ordering::SeqCst);
@@ -2764,7 +2775,12 @@ async fn acme_dns_issuance_roundtrip() {
     assert_eq!(fixture.state.lock().orders.len(), 1);
 
     // Verify mock_dns received the txt record for the subdomain
-    assert!(mock_dns.records.lock().contains_key("subdomain-acme-dns-test"));
+    assert!(
+        mock_dns
+            .records
+            .lock()
+            .contains_key("subdomain-acme-dns-test")
+    );
 
     // Verify resumption / loading cached cert
     let resumed = Source::new("fixture".into(), super::super::Spec::Acme(config.clone())).unwrap();

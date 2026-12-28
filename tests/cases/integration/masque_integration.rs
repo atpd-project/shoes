@@ -54,12 +54,7 @@ fn decode_varint(buf: &[u8]) -> Option<(u64, usize)> {
     let val = match len {
         1 => u64::from(first & 0x3f),
         2 => u64::from(u16::from_be_bytes([first & 0x3f, buf[1]])),
-        4 => u64::from(u32::from_be_bytes([
-            first & 0x3f,
-            buf[1],
-            buf[2],
-            buf[3],
-        ])),
+        4 => u64::from(u32::from_be_bytes([first & 0x3f, buf[1], buf[2], buf[3]])),
         8 => u64::from_be_bytes([
             first & 0x3f,
             buf[1],
@@ -142,19 +137,22 @@ impl CapsuleBuf {
                 let mut cur = &payload[..];
                 let mut addrs = Vec::new();
                 while !cur.is_empty() {
-                    let (req_id, rlen) = decode_varint(cur)
-                        .ok_or_else(|| io::Error::other("bad request_id"))?;
+                    let (req_id, rlen) =
+                        decode_varint(cur).ok_or_else(|| io::Error::other("bad request_id"))?;
                     cur = &cur[rlen..];
                     let ver = cur[0];
                     cur = &cur[1..];
                     let ip = match ver {
                         4 => {
-                            let ip = IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(&cur[..4]).unwrap()));
+                            let ip =
+                                IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(&cur[..4]).unwrap()));
                             cur = &cur[4..];
                             ip
                         }
                         6 => {
-                            let ip = IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(&cur[..16]).unwrap()));
+                            let ip = IpAddr::V6(Ipv6Addr::from(
+                                <[u8; 16]>::try_from(&cur[..16]).unwrap(),
+                            ));
                             cur = &cur[16..];
                             ip
                         }
@@ -297,9 +295,13 @@ async fn connect_h3_client(
     h3::client::Connection<h3_quinn::Connection, Bytes>,
     h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
 )> {
-    let mut tls = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     tls.alpn_protocols = vec![b"h3".to_vec()];
     let quic_cfg = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
@@ -319,20 +321,24 @@ async fn connect_h3_client(
 async fn connect_h2_client(
     addr: SocketAddr,
     roots: rustls::RootCertStore,
-) -> TestResult<(
-    h2::client::SendRequest<Bytes>,
-    tokio::task::JoinHandle<()>,
-)> {
-    let mut tls = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+) -> TestResult<(h2::client::SendRequest<Bytes>, tokio::task::JoinHandle<()>)> {
+    let mut tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     tls.alpn_protocols = vec![b"h2".to_vec()];
     let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
     let tcp = TcpStream::connect(addr).await?;
     let tls_stream = connector
         .connect("localhost".try_into().unwrap(), tcp)
         .await?;
-    assert_eq!(tls_stream.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+    assert_eq!(
+        tls_stream.get_ref().1.alpn_protocol(),
+        Some(b"h2".as_slice())
+    );
     let (send_req, conn) = h2::client::handshake(tls_stream).await?;
     let driver = tokio::spawn(async move {
         let _ = conn.await;
@@ -389,7 +395,7 @@ async fn masque_h3_and_h2_end_to_end() -> TestResult {
         let (cert_pem, key_pem, roots) = generate_localhost_cert()?;
 
         let mut ports = PortHelper::new();
-        let (h3_ip, h3_port) = ports.get_quic_listener_port();
+        let (h3_ip, h3_port) = ports.get_port();
         let (h2_ip, h2_port) = ports.get_localhost_listener_port();
 
         let shoes_cfg = json!([
@@ -413,7 +419,7 @@ async fn masque_h3_and_h2_end_to_end() -> TestResult {
                 "address": format!("{h2_ip}:{h2_port}"),
                 "protocol": {
                     "type": "tls",
-                    "default_target": {
+                    "default_tls_target": {
                         "cert": cert_pem,
                         "key": key_pem,
                         "alpn_protocols": ["h2"],
@@ -453,7 +459,10 @@ async fn masque_h3_and_h2_end_to_end() -> TestResult {
         // 1. Unauthenticated CONNECT -> 407 Proxy Authentication Required
         connect_stream.finish().await?;
         let unauth_resp = connect_stream.recv_response().await?;
-        assert_eq!(unauth_resp.status(), StatusCode::PROXY_AUTHENTICATION_REQUIRED);
+        assert_eq!(
+            unauth_resp.status(),
+            StatusCode::PROXY_AUTHENTICATION_REQUIRED
+        );
 
         // 2. H3 CONNECT TCP echo
         let mut tcp_stream = send_req
@@ -508,7 +517,10 @@ async fn masque_h3_and_h2_end_to_end() -> TestResult {
         let dgram = dgram_reader.read_datagram().await?;
         assert_eq!(dgram.stream_id(), udp_stream_id);
         let dgram_bytes = dgram.into_payload();
-        assert_eq!(decode_context0(&dgram_bytes)?, Some(b"h3 connect-udp [ECHO]".as_slice()));
+        assert_eq!(
+            decode_context0(&dgram_bytes)?,
+            Some(b"h3 connect-udp [ECHO]".as_slice())
+        );
         udp_stream.finish().await?;
 
         // 4. H3 CONNECT-IP (ADDRESS_ASSIGN + ROUTE_ADVERTISEMENT + raw IPv4 UDP & TCP echo)
@@ -807,7 +819,7 @@ async fn masque_rule_routing_and_proxy_chaining() -> TestResult {
 
         let mut ports = PortHelper::new();
         let (ss_ip, ss_port) = ports.get_localhost_listener_port();
-        let (h3_ip, h3_port) = ports.get_quic_listener_port();
+        let (h3_ip, h3_port) = ports.get_port();
         let (h2_ip, h2_port) = ports.get_localhost_listener_port();
         let ss_password = "masque-chain-password";
 
@@ -872,7 +884,7 @@ async fn masque_rule_routing_and_proxy_chaining() -> TestResult {
                 "address": format!("{h2_ip}:{h2_port}"),
                 "protocol": {
                     "type": "tls",
-                    "default_target": {
+                    "default_tls_target": {
                         "cert": cert_pem,
                         "key": key_pem,
                         "alpn_protocols": ["h2"],
@@ -907,7 +919,10 @@ async fn masque_rule_routing_and_proxy_chaining() -> TestResult {
         let driver_task = tokio::spawn(async move {
             let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
         });
-        assert_eq!(blocked.recv_response().await?.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            blocked.recv_response().await?.status(),
+            StatusCode::FORBIDDEN
+        );
 
         // 2. Allowed CONNECT through SOCKS5 chain -> reaches tcp_echo via 127.0.0.3 override
         let mut tcp = send_req
@@ -920,7 +935,8 @@ async fn masque_rule_routing_and_proxy_chaining() -> TestResult {
             )
             .await?;
         assert_eq!(tcp.recv_response().await?.status(), StatusCode::OK);
-        tcp.send_data(Bytes::from_static(b"chained connect")).await?;
+        tcp.send_data(Bytes::from_static(b"chained connect"))
+            .await?;
         tcp.finish().await?;
         let mut out = Vec::new();
         while let Some(mut chunk) = tcp.recv_data().await? {
@@ -947,14 +963,18 @@ async fn masque_rule_routing_and_proxy_chaining() -> TestResult {
             .await?;
         assert_eq!(udp.recv_response().await?.status(), StatusCode::OK);
         let udp_id = udp.id();
-        udp.send_data(encode_datagram_capsule(b"chained udp")).await?;
+        udp.send_data(encode_datagram_capsule(b"chained udp"))
+            .await?;
         let reply = loop {
             let d = dgram_reader.read_datagram().await?;
             if d.stream_id() == udp_id {
                 break d.into_payload();
             }
         };
-        assert_eq!(decode_context0(&reply)?, Some(b"chained udp [ECHO]".as_slice()));
+        assert_eq!(
+            decode_context0(&reply)?,
+            Some(b"chained udp [ECHO]".as_slice())
+        );
         udp.finish().await?;
 
         drop(send_req);

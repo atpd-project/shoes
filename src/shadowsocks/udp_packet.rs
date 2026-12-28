@@ -106,7 +106,7 @@ pub fn parse_socks5_target(data: &[u8]) -> std::io::Result<(NetLocation, usize)>
 
 /// Serialize SOCKS5 target address into buffer.
 pub fn write_socks5_target(location: &NetLocation, buf: &mut Vec<u8>) -> std::io::Result<()> {
-    let (address, port) = location.components();
+    let (address, port) = (location.address(), location.port());
     match address {
         Address::Ipv4(v4) => {
             buf.push(ADDR_TYPE_IPV4);
@@ -657,7 +657,7 @@ mod tests {
         let ciphers = ["aes-128-gcm", "aes-256-gcm", "chacha20-poly1305"];
 
         for cipher_name in ciphers {
-            let cipher = ShadowsocksCipher::try_from(cipher_name).unwrap();
+            let cipher = cipher_name.parse::<ShadowsocksCipher>().unwrap();
             let key = DefaultKey::new(password, cipher.key_len());
 
             let target = NetLocation::new(Address::Ipv4(Ipv4Addr::new(1, 1, 1, 1)), 53);
@@ -712,7 +712,7 @@ mod tests {
 
         for (cipher_name, key_len) in ciphers {
             let stripped = cipher_name.strip_prefix("2022-blake3-").unwrap();
-            let cipher = ShadowsocksCipher::try_from(stripped).unwrap();
+            let cipher = stripped.parse::<ShadowsocksCipher>().unwrap();
             let key_bytes = vec![0x42u8; key_len].into_boxed_slice();
 
             let target = NetLocation::new(Address::from("example.com").unwrap(), 443);

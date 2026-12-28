@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::aead::{snell_kdf, Aead};
-use super::quic_proxy::{decode_quic_proxy_init, QuicInit};
+use super::aead::{Aead, snell_kdf};
+use super::quic_proxy::{QuicInit, decode_quic_proxy_init};
 use super::v6::{SnellV6Mode, V6Codec};
 use crate::config::SnellUserConfig;
 
@@ -78,9 +78,12 @@ impl SnellAuth {
     /// accept every request.
     pub fn check_client_id(&self, client_id: &[u8]) -> std::io::Result<Option<&str>> {
         match self {
-            Self::UserKey(users) => users.get(client_id).map(|name| Some(name.as_str())).ok_or_else(
-                || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "snell: bad user key"),
-            ),
+            Self::UserKey(users) => users
+                .get(client_id)
+                .map(|name| Some(name.as_str()))
+                .ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::PermissionDenied, "snell: bad user key")
+                }),
             _ => Ok(None),
         }
     }
@@ -188,7 +191,8 @@ fn header_opens(user: &PskUser, head: &[u8]) -> bool {
     };
     let aead = Aead::aes_128_gcm(&snell_kdf(&user.psk, &salt, 16));
     let mut plain = header[..7].to_vec();
-    aead.open_detached(&[0; 12], prefix, &mut plain, &header[7..]).is_ok()
+    aead.open_detached(&[0; 12], prefix, &mut plain, &header[7..])
+        .is_ok()
         && plain[0] == HEADER_VERSION
 }
 
@@ -198,7 +202,7 @@ mod tests {
     use crate::async_stream::AsyncStream;
     use crate::snell::v4::V4Conn;
     use crate::snell::v6::V6Conn;
-    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
     fn user(name: &str, userkey: Option<&str>, password: Option<&str>) -> SnellUserConfig {
         SnellUserConfig {
@@ -232,7 +236,10 @@ mod tests {
     #[test]
     fn userkey_names_the_user() {
         let auth = SnellAuth::new(
-            &[user("alice", Some("alice-key"), None), user("bob", Some("bob-key"), None)],
+            &[
+                user("alice", Some("alice-key"), None),
+                user("bob", Some("bob-key"), None),
+            ],
             None,
             None,
         );
@@ -245,7 +252,12 @@ mod tests {
 
     #[test]
     fn single_and_psk_accept_any_client_id() {
-        assert_eq!(SnellAuth::new(&[], None, None).check_client_id(b"x").unwrap(), None);
+        assert_eq!(
+            SnellAuth::new(&[], None, None)
+                .check_client_id(b"x")
+                .unwrap(),
+            None
+        );
         let auth = SnellAuth::new(&[user("a", None, Some("a-psk"))], Some("psk"), None);
         assert_eq!(auth.check_client_id(b"x").unwrap(), None);
     }
@@ -262,7 +274,9 @@ mod tests {
         assert_eq!(auth.psk_head_len(), 39);
         let head = client_head(b"c-psk-123456", None).await;
         assert_eq!(auth.match_psk(&head).unwrap().name, "c");
-        let SnellAuth::Psk { order, .. } = &auth else { unreachable!() };
+        let SnellAuth::Psk { order, .. } = &auth else {
+            unreachable!()
+        };
         assert_eq!(*order.lock().unwrap(), [2, 0, 1]);
         let head = client_head(b"nobody-psk-1", None).await;
         assert!(auth.match_psk(&head).is_none());
@@ -297,34 +311,56 @@ mod tests {
         let shared: Arc<[u8]> = Arc::from(&b"shared-psk"[..]);
 
         let single = SnellAuth::new(&[], None, None);
-        let opened = single.open_quic_init(&shared, &init(b"shared-psk", b"", b"\xc0hi")).unwrap();
+        let opened = single
+            .open_quic_init(&shared, &init(b"shared-psk", b"", b"\xc0hi"))
+            .unwrap();
         assert_eq!(opened.target, target);
         assert_eq!(opened.payload, b"\xc0hi");
         assert_eq!(opened.user, None);
         assert!(Arc::ptr_eq(&opened.psk, &shared));
-        let error = single.open_quic_init(&shared, &init(b"shared-psk", b"", b"")).unwrap_err();
+        let error = single
+            .open_quic_init(&shared, &init(b"shared-psk", b"", b""))
+            .unwrap_err();
         assert_eq!(
             error.to_string(),
             "snell quic proxy: init request does not contain a payload"
         );
-        assert!(single.open_quic_init(&shared, &init(b"other-psk", b"", b"x")).is_err());
+        assert!(
+            single
+                .open_quic_init(&shared, &init(b"other-psk", b"", b"x"))
+                .is_err()
+        );
 
         let userkey = SnellAuth::new(&[user("alice", Some("alice-key"), None)], None, None);
-        let opened =
-            userkey.open_quic_init(&shared, &init(b"shared-psk", b"alice-key", b"x")).unwrap();
+        let opened = userkey
+            .open_quic_init(&shared, &init(b"shared-psk", b"alice-key", b"x"))
+            .unwrap();
         assert_eq!(opened.user.as_deref(), Some("alice"));
-        let error =
-            userkey.open_quic_init(&shared, &init(b"shared-psk", b"mallory", b"x")).unwrap_err();
+        let error = userkey
+            .open_quic_init(&shared, &init(b"shared-psk", b"mallory", b"x"))
+            .unwrap_err();
         assert_eq!(error.to_string(), "snell: bad user key");
 
-        let users = [user("a", None, Some("a-psk-123456")), user("b", None, Some("b-psk-123456"))];
+        let users = [
+            user("a", None, Some("a-psk-123456")),
+            user("b", None, Some("b-psk-123456")),
+        ];
         let psk = SnellAuth::new(&users, Some("psk"), None);
-        let opened = psk.open_quic_init(&shared, &init(b"b-psk-123456", b"", b"x")).unwrap();
+        let opened = psk
+            .open_quic_init(&shared, &init(b"b-psk-123456", b"", b"x"))
+            .unwrap();
         assert_eq!(opened.user.as_deref(), Some("b"));
         assert_eq!(&*opened.psk, b"b-psk-123456");
-        let SnellAuth::Psk { order, .. } = &psk else { unreachable!() };
+        let SnellAuth::Psk { order, .. } = &psk else {
+            unreachable!()
+        };
         assert_eq!(*order.lock().unwrap(), [1, 0]);
-        let error = psk.open_quic_init(&shared, &init(b"nobody-psk-1", b"", b"x")).unwrap_err();
-        assert_eq!(error.to_string(), "snell: authentication failed: no matching PSK");
+        let error = psk
+            .open_quic_init(&shared, &init(b"nobody-psk-1", b"", b"x"))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "snell: authentication failed: no matching PSK"
+        );
     }
 }

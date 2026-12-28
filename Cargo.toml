@@ -145,7 +145,7 @@ prost = "0.14.4"
 yaml-rust2 = { version = "0.13", default-features = false }
 h2 = "0.4"
 h3 = { version = "0.0.9", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
-h3-datagram = "0.0.2"
+h3-datagram = "0.0.3"
 h3-quinn = { version = "0.0.12", features = ["datagram"] }
 hickory-resolver = { version = "0.26", default-features = false, features = ["tokio", "tls-aws-lc-rs", "https-aws-lc-rs", "h3-aws-lc-rs"] }
 http = "1"

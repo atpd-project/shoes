@@ -19,8 +19,8 @@ pub struct Aead(LessSafeKey);
 
 impl Aead {
     pub fn aes_128_gcm(key: &[u8]) -> Self {
-        let unbound = UnboundKey::new(&AES_128_GCM, key)
-            .expect("AEAD key length matches the algorithm");
+        let unbound =
+            UnboundKey::new(&AES_128_GCM, key).expect("AEAD key length matches the algorithm");
         Self(LessSafeKey::new(unbound))
     }
 
@@ -134,15 +134,18 @@ mod tests {
         let mut flipped = buf.clone();
         flipped[0] ^= 1;
         assert!(aead.open_trailing(&nonce, b"ad", &mut flipped).is_err());
-        assert!(aead
-            .open_trailing(&[2; NONCE_LEN], b"ad", &mut buf.clone())
-            .is_err());
-        assert!(aead
-            .open_trailing(&nonce, b"other ad", &mut buf.clone())
-            .is_err());
-        assert!(aead
-            .open_trailing(&nonce, b"", &mut vec![0; TAG_LEN - 1])
-            .is_err());
+        assert!(
+            aead.open_trailing(&[2; NONCE_LEN], b"ad", &mut buf.clone())
+                .is_err()
+        );
+        assert!(
+            aead.open_trailing(&nonce, b"other ad", &mut buf.clone())
+                .is_err()
+        );
+        assert!(
+            aead.open_trailing(&nonce, b"", &mut vec![0; TAG_LEN - 1])
+                .is_err()
+        );
         aead.open_trailing(&nonce, b"ad", &mut buf).unwrap();
         assert_eq!(buf, b"record");
     }

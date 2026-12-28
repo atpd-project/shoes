@@ -99,6 +99,7 @@ fn protocols() {
         &ClientProxyConfig::Trojan {
             password: PASSWORD.into(),
             shadowsocks: None,
+            udp_enabled: false,
             h2mux: None,
         },
         secrets,
@@ -107,6 +108,7 @@ fn protocols() {
         &client::ResolvedClientProxyConfig::Trojan {
             password: PASSWORD.into(),
             shadowsocks: None,
+            udp_enabled: false,
             h2mux: None,
         },
         secrets,

@@ -23,12 +23,7 @@ pub fn decode_varint(buf: &[u8]) -> Result<(u64, usize), WireError> {
     let value = match length {
         1 => u64::from(first & 0x3f),
         2 => u64::from(u16::from_be_bytes([first & 0x3f, buf[1]])),
-        4 => u64::from(u32::from_be_bytes([
-            first & 0x3f,
-            buf[1],
-            buf[2],
-            buf[3],
-        ])),
+        4 => u64::from(u32::from_be_bytes([first & 0x3f, buf[1], buf[2], buf[3]])),
         8 => u64::from_be_bytes([
             first & 0x3f,
             buf[1],

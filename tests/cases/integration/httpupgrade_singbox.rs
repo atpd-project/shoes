@@ -13,7 +13,10 @@ use tokio::time::timeout;
 
 const TEST_UUID: &str = "a3482e88-686a-4a58-8126-99c9034e4b09";
 
-async fn echo_round_trip(stream: &mut TcpStream, payload: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+async fn echo_round_trip(
+    stream: &mut TcpStream,
+    payload: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
     stream.write_all(payload).await?;
     let mut received = vec![0; payload.len()];
     stream.read_exact(&mut received).await?;
@@ -74,11 +77,11 @@ async fn singbox_client_with_shoes_httpupgrade_server() -> Result<(), Box<dyn st
         ports.wait_for_all_ports().await?;
 
         // TCP echo test
-        let mut stream = super::h2mux::connect_tcp_via_socks5(
-            "127.0.0.1",
+        let mut stream = shoes_test_support::socks5::connect(
             socks_port,
-            "127.0.0.1",
-            echo.local_addr().port(),
+            shoes_test_support::socks5::SocksDestination::Ip(
+                (Ipv4Addr::LOCALHOST, echo.local_addr().port()).into(),
+            ),
         )
         .await?;
 
@@ -156,11 +159,11 @@ async fn shoes_client_with_singbox_httpupgrade_server() -> Result<(), Box<dyn st
         ports.wait_for_all_ports().await?;
 
         // TCP echo test
-        let mut stream = super::h2mux::connect_tcp_via_socks5(
-            "127.0.0.1",
+        let mut stream = shoes_test_support::socks5::connect(
             shoes_socks_port,
-            "127.0.0.1",
-            echo.local_addr().port(),
+            shoes_test_support::socks5::SocksDestination::Ip(
+                (Ipv4Addr::LOCALHOST, echo.local_addr().port()).into(),
+            ),
         )
         .await?;
 

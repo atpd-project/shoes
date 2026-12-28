@@ -160,7 +160,10 @@ fn validate_snell_client(
             "Snell does not support shadowsocks 2022 ciphers",
         ));
     }
-    if crate::shadowsocks::ShadowsocksCipher::try_from(cipher).is_err() {
+    if cipher
+        .parse::<crate::shadowsocks::ShadowsocksCipher>()
+        .is_err()
+    {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("unsupported cipher: {cipher}"),
@@ -174,8 +177,7 @@ fn validate_snell_client(
             crate::snell::snell_handler::SnellVersion::V3
         });
 
-    if ver == crate::snell::snell_handler::SnellVersion::V6
-        && !(12..=255).contains(&password.len())
+    if ver == crate::snell::snell_handler::SnellVersion::V6 && !(12..=255).contains(&password.len())
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -371,7 +373,6 @@ pub(in crate::config) fn validate_client_layer(
         | ClientProxyConfig::Http { .. }
         | ClientProxyConfig::Socks { .. }
         | ClientProxyConfig::Trojan { .. }
-        | ClientProxyConfig::Snell { .. }
         | ClientProxyConfig::PortForward {}
         | ClientProxyConfig::Anytls { .. }
         | ClientProxyConfig::Naiveproxy { .. } => {}

@@ -6,14 +6,15 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn handlers(udp_enabled: bool) -> (SnellClientHandler, SnellServerHandler) {
     let cipher = || "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
-    let client = SnellClientHandler::new(cipher(), "test", true, None, None, None, false, false);
+    let client =
+        SnellClientHandler::new(cipher(), "test", true, Some("v3"), None, None, false, false);
     let server = SnellServerHandler::new(
         cipher(),
         "test",
         udp_enabled,
         Arc::new(ClientProxySelector::new(vec![])),
         Arc::new(crate::resolver::NativeResolver::new()),
-        None,
+        Some("v3"),
         None,
     );
     (client, server)
@@ -45,16 +46,20 @@ async fn tcp_headers() {
         let wire = [&[1, 1, 0, name.len() as u8][..], name.as_bytes(), &[3, 85]].concat();
         let (local, remote) = tokio::io::duplex(2048);
         let mut remote = peer(remote, &client);
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         tokio::time::timeout(HANG_LIMIT, async {
             tokio::join!(
                 async {
-                    let result = client
+                    let mut result = client
                         .setup_client_tcp_stream(
                             Box::new(local),
                             ResolvedLocation::new(target.clone()),
                         )
                         .await
                         .unwrap();
+                    result.client_stream.flush().await.unwrap();
+                    result.client_stream.shutdown().await.unwrap();
+                    let _ = done_rx.await;
                     drop(result.client_stream);
                 },
                 async {
@@ -63,6 +68,7 @@ async fn tcp_headers() {
                     remote.write_all(&[0]).await.unwrap();
                     remote.flush().await.unwrap();
                     remote.read_to_end(&mut bytes).await.unwrap();
+                    let _ = done_tx.send(());
                     assert_eq!(bytes, wire);
                 }
             );

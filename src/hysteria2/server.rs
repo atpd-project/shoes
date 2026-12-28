@@ -29,7 +29,7 @@ use crate::address::Address;
 use crate::address::NetLocation;
 use crate::async_stream::AsyncStream;
 use crate::client_proxy_selector::ClientProxySelector;
-use crate::quic_server::{StreamHandler, configure_datagram_transport, serve_quic_listeners};
+use crate::quic_server::{StreamHandler, configure_datagram_transport};
 use crate::quic_stream::QuicStream;
 use crate::resolver::Resolver;
 use crate::routing::udp_relay::UdpRelay;

@@ -268,8 +268,8 @@ async fn connect_stream(
     if url.scheme() == "https" {
         let name = rustls::pki_types::ServerName::try_from(host.to_owned())
             .map_err(|_| invalid(&format!("invalid {service} TLS hostname")))?;
-        let connection = rustls::ClientConnection::new(tls.clone(), name)
-            .map_err(io::Error::other)?;
+        let connection =
+            rustls::ClientConnection::new(tls.clone(), name).map_err(io::Error::other)?;
         Ok(Box::new(
             crate::crypto::CryptoTlsStream::handshake(
                 stream,
@@ -352,7 +352,9 @@ pub(super) async fn update_acme_dns(
 ) -> io::Result<()> {
     let mut url = validate_url_for(server_url, "ACME-DNS")?;
     if url.query().is_some() {
-        return Err(invalid("ACME-DNS server_url must not contain a query string"));
+        return Err(invalid(
+            "ACME-DNS server_url must not contain a query string",
+        ));
     }
     url.path_segments_mut()
         .map_err(|()| invalid("invalid ACME-DNS server_url"))?

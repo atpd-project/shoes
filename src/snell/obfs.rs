@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::pin::Pin;
-use std::task::{ready, Context, Poll};
+use std::task::{Context, Poll, ready};
 
 use rand::RngExt;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -102,8 +102,8 @@ impl<S> HttpObfsStream<S> {
     }
 
     fn generate_client_request(&self, payload_len: usize) -> Vec<u8> {
-        use base64::engine::general_purpose::STANDARD;
         use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
 
         let key_bytes: [u8; 16] = rand::random();
         let key = STANDARD.encode(key_bytes);
@@ -129,8 +129,8 @@ impl<S> HttpObfsStream<S> {
     }
 
     fn generate_server_response() -> Vec<u8> {
-        use base64::engine::general_purpose::STANDARD;
         use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
 
         let accept_bytes: [u8; 16] = rand::random();
         let accept = STANDARD.encode(accept_bytes);
@@ -249,9 +249,8 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for HttpObfsStream<S> {
                     user_len,
                 } => {
                     while *written < staging.len() {
-                        let n = ready!(
-                            Pin::new(&mut this.inner).poll_write(cx, &staging[*written..])
-                        )?;
+                        let n =
+                            ready!(Pin::new(&mut this.inner).poll_write(cx, &staging[*written..]))?;
                         if n == 0 {
                             return Poll::Ready(Err(std::io::Error::new(
                                 std::io::ErrorKind::WriteZero,
@@ -273,7 +272,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for HttpObfsStream<S> {
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.as_mut().get_mut();
-        if let HttpWriteState::PendingHeader { staging, written, .. } = &mut this.write_state {
+        if let HttpWriteState::PendingHeader {
+            staging, written, ..
+        } = &mut this.write_state
+        {
             while *written < staging.len() {
                 let n = ready!(Pin::new(&mut this.inner).poll_write(cx, &staging[*written..]))?;
                 if n == 0 {
@@ -291,7 +293,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for HttpObfsStream<S> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.as_mut().get_mut();
-        if let HttpWriteState::PendingHeader { staging, written, .. } = &mut this.write_state {
+        if let HttpWriteState::PendingHeader {
+            staging, written, ..
+        } = &mut this.write_state
+        {
             while *written < staging.len() {
                 let n = ready!(Pin::new(&mut this.inner).poll_write(cx, &staging[*written..]))?;
                 if n == 0 {
@@ -421,10 +426,10 @@ fn make_client_hello_msg(data: &[u8], server: &str) -> Vec<u8> {
     // Cipher suites: length (56) + 28 suites
     buf.extend_from_slice(&[0x00, 0x38]);
     buf.extend_from_slice(&[
-        0xc0, 0x2c, 0xc0, 0x30, 0x00, 0x9f, 0xcc, 0xa9, 0xcc, 0xa8, 0xcc, 0xaa, 0xc0, 0x2b,
-        0xc0, 0x2f, 0x00, 0x9e, 0xc0, 0x24, 0xc0, 0x28, 0x00, 0x6b, 0xc0, 0x23, 0xc0, 0x27,
-        0x00, 0x67, 0xc0, 0x0a, 0xc0, 0x14, 0x00, 0x39, 0xc0, 0x09, 0xc0, 0x13, 0x00, 0x33,
-        0x00, 0x9d, 0x00, 0x9c, 0x00, 0x3d, 0x00, 0x3c, 0x00, 0x35, 0x00, 0x2f, 0x00, 0xff,
+        0xc0, 0x2c, 0xc0, 0x30, 0x00, 0x9f, 0xcc, 0xa9, 0xcc, 0xa8, 0xcc, 0xaa, 0xc0, 0x2b, 0xc0,
+        0x2f, 0x00, 0x9e, 0xc0, 0x24, 0xc0, 0x28, 0x00, 0x6b, 0xc0, 0x23, 0xc0, 0x27, 0x00, 0x67,
+        0xc0, 0x0a, 0xc0, 0x14, 0x00, 0x39, 0xc0, 0x09, 0xc0, 0x13, 0x00, 0x33, 0x00, 0x9d, 0x00,
+        0x9c, 0x00, 0x3d, 0x00, 0x3c, 0x00, 0x35, 0x00, 0x2f, 0x00, 0xff,
     ]);
 
     // Compression: length 1, 0x00
@@ -457,9 +462,9 @@ fn make_client_hello_msg(data: &[u8], server: &str) -> Vec<u8> {
 
     // Extension: Signature algorithms (0x000d)
     buf.extend_from_slice(&[
-        0x00, 0x0d, 0x00, 0x20, 0x00, 0x1e, 0x06, 0x01, 0x06, 0x02, 0x06, 0x03, 0x05, 0x01,
-        0x05, 0x02, 0x05, 0x03, 0x04, 0x01, 0x04, 0x02, 0x04, 0x03, 0x03, 0x01, 0x03, 0x02,
-        0x03, 0x03, 0x02, 0x01, 0x02, 0x02, 0x02, 0x03,
+        0x00, 0x0d, 0x00, 0x20, 0x00, 0x1e, 0x06, 0x01, 0x06, 0x02, 0x06, 0x03, 0x05, 0x01, 0x05,
+        0x02, 0x05, 0x03, 0x04, 0x01, 0x04, 0x02, 0x04, 0x03, 0x03, 0x01, 0x03, 0x02, 0x03, 0x03,
+        0x02, 0x01, 0x02, 0x02, 0x02, 0x03,
     ]);
 
     // Extension: Encrypt-then-MAC (0x0016)
@@ -601,9 +606,8 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsObfsClientStream<S> {
                     user_len,
                 } => {
                     while *written < buffer.len() {
-                        let n = ready!(
-                            Pin::new(&mut this.inner).poll_write(cx, &buffer[*written..])
-                        )?;
+                        let n =
+                            ready!(Pin::new(&mut this.inner).poll_write(cx, &buffer[*written..]))?;
                         if n == 0 {
                             return Poll::Ready(Err(std::io::Error::new(
                                 std::io::ErrorKind::WriteZero,
@@ -623,9 +627,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsObfsClientStream<S> {
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.as_mut().get_mut();
         if let TlsWriteState::Writing {
-            buffer,
-            written,
-            ..
+            buffer, written, ..
         } = &mut this.write_state
         {
             while *written < buffer.len() {
@@ -646,9 +648,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for TlsObfsClientStream<S> {
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.as_mut().get_mut();
         if let TlsWriteState::Writing {
-            buffer,
-            written,
-            ..
+            buffer, written, ..
         } = &mut this.write_state
         {
             while *written < buffer.len() {

@@ -138,9 +138,22 @@ fn managed_validation_has_no_state_or_network_side_effects() {
 fn acme_dns_rejects_more_than_two_domains_and_redacts_password() {
     let dir = tempfile::tempdir().unwrap();
     let challenge = "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'hunter2-secret', subdomain: 'uuid-subdomain'";
-    let yaml = managed_yaml(&dir.path().join("state"), challenge, "certificate_source: public");
-    let three = yaml.replace("domains: [proxy.test]", "domains: [proxy.test, a.proxy.test, b.proxy.test]");
-    assert!(compile(&three).err().unwrap().to_string().contains("at most 2 domains"));
+    let yaml = managed_yaml(
+        &dir.path().join("state"),
+        challenge,
+        "certificate_source: public",
+    );
+    let three = yaml.replace(
+        "domains: [proxy.test]",
+        "domains: [proxy.test, a.proxy.test, b.proxy.test]",
+    );
+    assert!(
+        compile(&three)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("at most 2 domains")
+    );
     let config: ChallengeConfig = serde_yaml::from_str(&format!("{{ {challenge} }}")).unwrap();
     assert!(!format!("{config:?}").contains("hunter2-secret"));
 }
@@ -151,8 +164,10 @@ fn wildcard_domains_require_acme_dns_and_cover_one_label() {
     let state = dir.path().join("state");
     let dns = "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid-subdomain'";
     let wildcard = |challenge: &str| {
-        managed_yaml(&state, challenge, "certificate_source: public")
-            .replace("domains: [proxy.test]", "domains: [proxy.test, '*.proxy.test']")
+        managed_yaml(&state, challenge, "certificate_source: public").replace(
+            "domains: [proxy.test]",
+            "domains: [proxy.test, '*.proxy.test']",
+        )
     };
     assert!(compile(&wildcard(dns)).is_ok());
     assert!(compile(&wildcard("type: http01, listen: ['127.0.0.1:18080']")).is_err());
@@ -192,7 +207,10 @@ fn managed_validation_rejects_invalid_acme_dns_configs() {
         "type: acme_dns, server_url: 'https://auth.example.com', username: 'user1', password: 'secret', subdomain: 'uuid.subdomain'",
     ] {
         let yaml = managed_yaml(&state, bad_challenge, "certificate_source: public");
-        assert!(compile(&yaml).is_err(), "unexpectedly accepted: {bad_challenge}");
+        assert!(
+            compile(&yaml).is_err(),
+            "unexpectedly accepted: {bad_challenge}"
+        );
     }
 }
 

@@ -1577,7 +1577,8 @@ mod replay_tests {
             .seal_in_place_separate_tag(Aad::empty(), &mut len_hdr[..2])
             .map(|tag| len_hdr[2..].copy_from_slice(tag.as_ref()))
             .unwrap();
-        writer.write_cache[writer.write_cache_end_offset..writer.write_cache_end_offset + len_hdr.len()]
+        writer.write_cache
+            [writer.write_cache_end_offset..writer.write_cache_end_offset + len_hdr.len()]
             .copy_from_slice(&len_hdr);
         writer.write_cache_end_offset += len_hdr.len();
         writer.flush().await.unwrap();

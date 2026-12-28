@@ -184,7 +184,9 @@ fn parse_capsule_value(capsule_type: u64, payload: Bytes) -> Result<Capsule, Wir
     match capsule_type {
         CAPSULE_DATAGRAM => Ok(Capsule::Datagram(payload)),
         CAPSULE_ADDRESS_ASSIGN => Ok(Capsule::AddressAssign(parse_assigned_addresses(&payload)?)),
-        CAPSULE_ADDRESS_REQUEST => Ok(Capsule::AddressRequest(parse_requested_addresses(&payload)?)),
+        CAPSULE_ADDRESS_REQUEST => Ok(Capsule::AddressRequest(parse_requested_addresses(
+            &payload,
+        )?)),
         CAPSULE_ROUTE_ADVERTISEMENT => {
             Ok(Capsule::RouteAdvertisement(parse_address_ranges(&payload)?))
         }
@@ -211,8 +213,8 @@ fn parse_requested_addresses(buf: &[u8]) -> Result<Vec<AssignedAddress>, WireErr
 fn parse_assigned_addresses(mut buf: &[u8]) -> Result<Vec<AssignedAddress>, WireError> {
     let mut addrs = Vec::new();
     while !buf.is_empty() {
-        let (request_id, rlen) = decode_varint(buf)
-            .map_err(|_| WireError::Malformed("truncated request_id".into()))?;
+        let (request_id, rlen) =
+            decode_varint(buf).map_err(|_| WireError::Malformed("truncated request_id".into()))?;
         buf = &buf[rlen..];
 
         let (&ip_version, rest) = buf

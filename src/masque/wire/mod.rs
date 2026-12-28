@@ -9,20 +9,18 @@ mod tests;
 
 use std::fmt;
 
-pub use capsule::{
-    AddressRange, AssignedAddress, Capsule, CapsuleDecoder, encode_capsule,
-};
 #[cfg(test)]
 pub use capsule::CAPSULE_DATAGRAM;
-pub use datagram::{decode_context0_datagram, encode_context0_datagram};
+pub use capsule::{AddressRange, AssignedAddress, Capsule, CapsuleDecoder, encode_capsule};
 #[cfg(test)]
 pub use datagram::decode_datagram_context;
-pub use ip_packet::{IcmpErrorKind, build_icmp_error, decrement_hop_limit, inspect_ip_packet};
+pub use datagram::{decode_context0_datagram, encode_context0_datagram};
 #[cfg(test)]
 pub use ip_packet::IpPacketMeta;
-pub use uri::{IpUriTemplate, UdpUriTemplate};
+pub use ip_packet::{IcmpErrorKind, build_icmp_error, decrement_hop_limit, inspect_ip_packet};
 #[cfg(test)]
 pub use uri::{IpTunnelTarget, TargetHostPort};
+pub use uri::{IpUriTemplate, UdpUriTemplate};
 #[cfg(test)]
 pub use varint::{MAX_VARINT, decode_varint, encode_varint, varint_len};
 

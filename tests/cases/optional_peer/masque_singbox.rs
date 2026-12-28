@@ -377,7 +377,7 @@ async fn singbox_1_15_http_and_masque_client_interop() -> TestResult {
                 "address": format!("{shoes_bind_ip}:{h2_port}"),
                 "protocol": {
                     "type": "tls",
-                    "default_target": {
+                    "default_tls_target": {
                         "cert": cert_pem,
                         "key": key_pem,
                         "protocol": {

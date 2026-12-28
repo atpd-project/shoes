@@ -41,7 +41,10 @@ impl Debug for SnellClientPool {
     }
 }
 
-pub type PooledSnellStream = (SnellFramedStream<Box<dyn AsyncStream>>, Arc<dyn CarrierDialer>);
+pub type PooledSnellStream = (
+    SnellFramedStream<Box<dyn AsyncStream>>,
+    Arc<dyn CarrierDialer>,
+);
 
 impl SnellClientPool {
     pub fn new() -> Arc<Self> {
@@ -151,9 +154,7 @@ pub async fn write_zero_chunk(
     futures::future::poll_fn(|cx| std::pin::Pin::new(&mut *stream).poll_flush(cx)).await
 }
 
-pub async fn drain_server(
-    stream: &mut SnellFramedStream<Box<dyn AsyncStream>>,
-) -> io::Result<()> {
+pub async fn drain_server(stream: &mut SnellFramedStream<Box<dyn AsyncStream>>) -> io::Result<()> {
     let mut total_drained = 0;
     let mut buf = [0u8; 4096];
     loop {

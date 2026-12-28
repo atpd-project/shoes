@@ -1,22 +1,23 @@
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
-use std::task::{ready, Context, Poll};
+use std::task::{Context, Poll, ready};
 
 use argon2::{Config as Argon2Config, ThreadMode, Variant, Version};
 use async_trait::async_trait;
+use log::debug;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
-use super::aead::{snell_kdf, Aead};
+use super::aead::{Aead, snell_kdf};
 use super::auth::SnellAuth;
-use super::client_pool::{drain_server, write_zero_chunk, SnellClientPool};
+use super::client_pool::{SnellClientPool, drain_server, write_zero_chunk};
 pub use super::obfs::SnellObfsMode;
 use super::obfs::{HttpObfsStream, TlsObfsClientStream};
 use super::quic_proxy::SnellQuicProxyStream;
 use super::replay::SaltReplayCache;
 use super::snell_fixed_target_stream::SnellFixedTargetStream;
 use super::snell_udp_stream::{SnellUdpClientStream, SnellUdpStream};
-use super::v4::{V4Conn, MAX_PAYLOAD_LENGTH};
-use super::v6::{SnellV6Mode, V6Codec, V6Conn, MAX_RECORD_PAYLOAD};
+use super::v4::{MAX_PAYLOAD_LENGTH, V4Conn};
+use super::v6::{MAX_RECORD_PAYLOAD, SnellV6Mode, V6Codec, V6Conn};
 use super::v6_shape::ShapeProfile;
 use crate::address::{Address, NetLocation, ResolvedLocation};
 use crate::async_stream::{
@@ -391,8 +392,10 @@ impl SnellServerHandler {
         })?;
         debug!("Snell user authenticated: {}", user.name);
         let salt: [u8; 16] = head[..16].try_into().unwrap();
-        let prepended: Box<dyn AsyncStream> =
-            Box::new(PrependStream::new(server_stream, Some(head.into_boxed_slice())));
+        let prepended: Box<dyn AsyncStream> = Box::new(PrependStream::new(
+            server_stream,
+            Some(head.into_boxed_slice()),
+        ));
         Ok(match &user.v6 {
             Some(codec) => (
                 SnellFramedStream::V6(V6Conn::new(prepended, user.psk.clone(), codec.clone())),
@@ -687,8 +690,13 @@ enum TunnelWrite {
     ReplyStaged,
     Open,
     /// Writing the session's last record: a zero chunk (`b""`) or an error reply.
-    Ending { record: &'static [u8], close: bool },
-    Flushing { close: bool },
+    Ending {
+        record: &'static [u8],
+        close: bool,
+    },
+    Flushing {
+        close: bool,
+    },
     /// Zero chunk sent: client data is discarded until its zero chunk.
     Draining,
     /// The connection is closed.
@@ -884,9 +892,7 @@ impl ReusableTcpStream for SnellTunnelStream {
     /// Serves the next request after a clean session, as sing-snell's reuse
     /// loop does: connect (cmd 1 or 5) continues, UDP becomes the final
     /// session, ping pongs and closes, TCP EOF closes quietly.
-    async fn next_request(
-        mut self: Box<Self>,
-    ) -> std::io::Result<Option<TcpServerSetupResult>> {
+    async fn next_request(mut self: Box<Self>) -> std::io::Result<Option<TcpServerSetupResult>> {
         if self.write == TunnelWrite::Closed {
             return Ok(None);
         }
@@ -902,7 +908,9 @@ impl ReusableTcpStream for SnellTunnelStream {
                 }
                 Err(e) => return Err(e),
             }
-            read_request(&mut stream_reader, &mut header).await.map(Some)
+            read_request(&mut stream_reader, &mut header)
+                .await
+                .map(Some)
         };
         // Idle pooled connections otherwise hold their socket, buffers and stream permit forever.
         let Ok(request) = tokio::time::timeout(REUSE_IDLE_TIMEOUT, read).await else {
@@ -933,12 +941,9 @@ impl ReusableTcpStream for SnellTunnelStream {
                 .map(Some)
             }
             _ => {
-                let remote_location = request
-                    .location
-                    .expect("connect requests carry a location");
-                if let Address::Hostname(host) = remote_location.address()
-                    && host == MUX_DESTINATION_HOST
-                    && remote_location.port() == MUX_DESTINATION_PORT
+                let remote_location = request.location.expect("connect requests carry a location");
+                if special_destination_action(SpecialDestinationProtocol::Snell, &remote_location)
+                    == Action::H2Mux
                 {
                     return Err(std::io::Error::other("snell: h2mux on a reused connection"));
                 }
@@ -1006,9 +1011,7 @@ impl TcpServerHandler for SnellServerHandler {
                 )
                 .await;
             }
-            _ => request
-                .location
-                .expect("connect requests carry a location"),
+            _ => request.location.expect("connect requests carry a location"),
         };
 
         if special_destination_action(SpecialDestinationProtocol::Snell, &remote_location)
@@ -1413,13 +1416,14 @@ impl SnellClientHandler {
             password,
             cipher.algorithm().key_len(),
         )));
-        let parsed_version = version
-            .and_then(SnellVersion::parse)
-            .unwrap_or(if cipher.name() == "aes-128-gcm" {
-                SnellVersion::V4
-            } else {
-                SnellVersion::V3
-            });
+        let parsed_version =
+            version
+                .and_then(SnellVersion::parse)
+                .unwrap_or(if cipher.name() == "aes-128-gcm" {
+                    SnellVersion::V4
+                } else {
+                    SnellVersion::V3
+                });
         let v6_mode = mode.and_then(SnellV6Mode::parse).unwrap_or_default();
         Self {
             cipher,
@@ -1461,10 +1465,9 @@ impl SnellClientHandler {
                 self.obfs_host.as_deref(),
                 self.obfs_uri.as_deref(),
             )),
-            Some(SnellObfsMode::Tls) => Box::new(TlsObfsClientStream::new(
-                stream,
-                self.obfs_host.as_deref(),
-            )),
+            Some(SnellObfsMode::Tls) => {
+                Box::new(TlsObfsClientStream::new(stream, self.obfs_host.as_deref()))
+            }
             _ => stream,
         }
     }
@@ -1575,10 +1578,8 @@ impl SnellClientHandler {
             )));
         }
 
-        let snell_udp_client_stream =
-            SnellUdpClientStream::new(Box::new(stream), max_payload_len);
-        let fixed_target_stream =
-            SnellFixedTargetStream::new(snell_udp_client_stream, target);
+        let snell_udp_client_stream = SnellUdpClientStream::new(Box::new(stream), max_payload_len);
+        let fixed_target_stream = SnellFixedTargetStream::new(snell_udp_client_stream, target);
 
         Ok(Box::new(fixed_target_stream))
     }
@@ -1611,7 +1612,8 @@ impl TcpClientHandler for SnellClientHandler {
                 early_data: None,
             })
         } else {
-            self.setup_client_tcp_stream(transport.open.await?, target).await
+            self.setup_client_tcp_stream(transport.open.await?, target)
+                .await
         }
     }
 
@@ -1620,10 +1622,8 @@ impl TcpClientHandler for SnellClientHandler {
         client_stream: Box<dyn AsyncStream>,
         remote_location: ResolvedLocation,
     ) -> std::io::Result<TcpClientSetupResult> {
-        let stream = self.setup_framed_client_stream(
-            self.frame_stream(client_stream),
-            remote_location,
-        )?;
+        let stream =
+            self.setup_framed_client_stream(self.frame_stream(client_stream), remote_location)?;
         Ok(TcpClientSetupResult {
             client_stream: Box::new(stream),
             early_data: None,
@@ -1665,7 +1665,8 @@ impl TcpClientHandler for SnellClientHandler {
             return Ok(Box::new(stream));
         }
 
-        self.setup_udp_over_tcp(client_stream, target_location).await
+        self.setup_udp_over_tcp(client_stream, target_location)
+            .await
     }
 }
 
@@ -1675,12 +1676,12 @@ mod wire_vectors;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tcp::carrier_dialer::RouteKey;
     use std::future::poll_fn;
     use tokio::io::duplex;
-    use crate::tcp::carrier_dialer::RouteKey;
 
     fn test_server(version: Option<&str>, mode: Option<&str>) -> SnellServerHandler {
-        let cipher = ShadowsocksCipher::try_from("aes-128-gcm").unwrap();
+        let cipher = "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
         SnellServerHandler::new(
             cipher,
             "test-psk-12345",
@@ -1697,7 +1698,7 @@ mod tests {
         version: Option<&str>,
         mode: Option<&str>,
     ) -> SnellServerHandler {
-        let cipher = ShadowsocksCipher::try_from(cipher_name).unwrap();
+        let cipher = cipher_name.parse::<ShadowsocksCipher>().unwrap();
         SnellServerHandler::new(
             cipher,
             "test-psk-12345",
@@ -1710,7 +1711,7 @@ mod tests {
     }
 
     fn test_client(version: Option<&str>, mode: Option<&str>) -> SnellClientHandler {
-        let cipher = ShadowsocksCipher::try_from("aes-128-gcm").unwrap();
+        let cipher = "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
         SnellClientHandler::new(
             cipher,
             "test-psk-12345",
@@ -1728,7 +1729,7 @@ mod tests {
         version: Option<&str>,
         mode: Option<&str>,
     ) -> SnellClientHandler {
-        let cipher = ShadowsocksCipher::try_from(cipher_name).unwrap();
+        let cipher = cipher_name.parse::<ShadowsocksCipher>().unwrap();
         SnellClientHandler::new(
             cipher,
             "test-psk-12345",
@@ -1753,8 +1754,9 @@ mod tests {
         let client = test_client_with_cipher(cipher_name, client_version, client_mode);
 
         let (client_io, server_io) = duplex(65536);
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
 
         let client_task = tokio::spawn(async move {
             let mut result = client
@@ -1773,7 +1775,10 @@ mod tests {
         });
 
         let server_task = tokio::spawn(async move {
-            let result = server.setup_server_stream(Box::new(server_io)).await.unwrap();
+            let result = server
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap();
             let reusable = matches!(result, TcpServerSetupResult::ReusableTcpForward { .. });
             let (remote_location, mut stream, connection_success_response, initial_remote_data) =
                 match result {
@@ -1858,21 +1863,12 @@ mod tests {
 
     #[tokio::test]
     async fn snell_v2_client_tcp() {
-        run_tcp_echo_with_cipher(
-            "aes-128-gcm",
-            Some("v2"),
-            None,
-            Some("v3"),
-            None,
-            false,
-        )
-        .await;
+        run_tcp_echo_with_cipher("aes-128-gcm", Some("v2"), None, Some("v3"), None, false).await;
     }
 
     #[tokio::test]
     async fn snell_v1_v2_udp_rejected() {
-        let target: ResolvedLocation =
-            NetLocation::from_str("127.0.0.1:53", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("127.0.0.1:53", None).unwrap().into();
 
         let v1_client = test_client_with_cipher("chacha20-ietf-poly1305", Some("v1"), None);
         assert!(!v1_client.supports_udp_over_tcp());
@@ -1972,7 +1968,10 @@ mod tests {
         });
 
         let server_task = tokio::spawn(async move {
-            let result = server.setup_server_stream(Box::new(server_io)).await.unwrap();
+            let result = server
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap();
             let TcpServerSetupResult::MultiDirectionalUdp { mut stream, .. } = result else {
                 panic!("expected MultiDirectionalUdp");
             };
@@ -1986,8 +1985,11 @@ mod tests {
             assert_eq!(buf.filled(), b"dns-query");
 
             poll_fn(|cx| {
-                Pin::new(&mut *stream)
-                    .poll_write_sourced_message(cx, b"dns-response", &target_loc_clone)
+                Pin::new(&mut *stream).poll_write_sourced_message(
+                    cx,
+                    b"dns-response",
+                    &target_loc_clone,
+                )
             })
             .await
             .unwrap();
@@ -2030,7 +2032,10 @@ mod tests {
         });
 
         let server_task = tokio::spawn(async move {
-            let result = server.setup_server_stream(Box::new(server_io)).await.unwrap();
+            let result = server
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap();
             let TcpServerSetupResult::MultiDirectionalUdp { mut stream, .. } = result else {
                 panic!("expected MultiDirectionalUdp");
             };
@@ -2044,8 +2049,11 @@ mod tests {
             assert_eq!(buf.filled(), b"dns-query-v6");
 
             poll_fn(|cx| {
-                Pin::new(&mut *stream)
-                    .poll_write_sourced_message(cx, b"dns-response-v6", &target_loc_clone)
+                Pin::new(&mut *stream).poll_write_sourced_message(
+                    cx,
+                    b"dns-response-v6",
+                    &target_loc_clone,
+                )
             })
             .await
             .unwrap();
@@ -2059,7 +2067,7 @@ mod tests {
 
     #[tokio::test]
     async fn snell_wrong_password_rejected() {
-        let cipher = ShadowsocksCipher::try_from("aes-128-gcm").unwrap();
+        let cipher = "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
         let server = SnellServerHandler::new(
             cipher,
             "correct-psk",
@@ -2081,8 +2089,9 @@ mod tests {
         );
 
         let (client_io, server_io) = duplex(65536);
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
 
         let client_task = tokio::spawn(async move {
             if let Ok(mut res) = client
@@ -2106,8 +2115,9 @@ mod tests {
     async fn snell_client_returns_before_reply() {
         let client = test_client(Some("v4"), None);
         let (client_io, _server_io) = duplex(65536);
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
         tokio::time::timeout(
             std::time::Duration::from_secs(1),
             client.setup_client_tcp_stream(Box::new(client_io), target),
@@ -2131,12 +2141,15 @@ mod tests {
                 .unwrap();
             let mut request = [0u8; 64];
             let _ = framed.read(&mut request).await.unwrap();
-            write_all(&mut framed, b"\x02\x65\x0aRemote EOF").await.unwrap();
+            write_all(&mut framed, b"\x02\x65\x0aRemote EOF")
+                .await
+                .unwrap();
             framed.flush().await.unwrap();
             framed
         });
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
         let mut result = client
             .setup_client_tcp_stream(Box::new(client_io), target)
             .await
@@ -2151,8 +2164,9 @@ mod tests {
         let server = test_server(Some("v4"), None);
         let client = test_client(Some("v4"), None);
         let (client_io, server_io) = duplex(65536);
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
 
         let mut res = client
             .setup_client_tcp_stream(Box::new(client_io), target)
@@ -2175,9 +2189,7 @@ mod tests {
                 initial_remote_data,
                 ..
             } => initial_remote_data,
-            TcpServerSetupResult::ReusableTcpForward { session, .. } => {
-                session.initial_remote_data
-            }
+            TcpServerSetupResult::ReusableTcpForward { session, .. } => session.initial_remote_data,
             _ => panic!("expected forward"),
         };
         assert_eq!(
@@ -2192,8 +2204,9 @@ mod tests {
         let server = test_server(Some("v4"), None);
         let client = test_client(Some("v4"), None);
         let (client_io, server_io) = duplex(65536);
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
 
         let mut res = client
             .setup_client_tcp_stream(Box::new(client_io), target)
@@ -2264,7 +2277,7 @@ mod tests {
     async fn snell_client_connection_reuse_tcp() {
         let server = test_server(Some("v4"), None);
         let client = SnellClientHandler::new(
-            ShadowsocksCipher::try_from("aes-128-gcm").unwrap(),
+            "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap(),
             "test-psk-12345",
             false,
             Some("v4"),
@@ -2288,13 +2301,14 @@ mod tests {
                 .await
                 .unwrap();
             let (mut stream, session) = match res {
-                TcpServerSetupResult::ReusableTcpForward { stream, session } => {
-                    (stream, session)
-                }
+                TcpServerSetupResult::ReusableTcpForward { stream, session } => (stream, session),
                 _ => panic!("expected reusable forward"),
             };
             assert_eq!(session.remote_location.to_string(), "first.example.com:443");
-            assert_eq!(session.initial_remote_data.as_deref(), Some(b"req-1" as &[u8]));
+            assert_eq!(
+                session.initial_remote_data.as_deref(),
+                Some(b"req-1" as &[u8])
+            );
             stream.write_all(b"res-1").await.unwrap();
             stream.shutdown().await.unwrap();
             let mut drain = [0u8; 8];
@@ -2302,26 +2316,26 @@ mod tests {
 
             let next = stream.next_request().await.unwrap().unwrap();
             let (mut stream2, session2) = match next {
-                TcpServerSetupResult::ReusableTcpForward { stream, session } => {
-                    (stream, session)
-                }
+                TcpServerSetupResult::ReusableTcpForward { stream, session } => (stream, session),
                 _ => panic!("expected second reusable forward"),
             };
             assert_eq!(
                 session2.remote_location.to_string(),
                 "second.example.com:443"
             );
-            assert_eq!(session2.initial_remote_data.as_deref(), Some(b"req-2" as &[u8]));
+            assert_eq!(
+                session2.initial_remote_data.as_deref(),
+                Some(b"req-2" as &[u8])
+            );
             stream2.write_all(b"res-2").await.unwrap();
             stream2.shutdown().await.unwrap();
             let mut drain2 = [0u8; 8];
             assert_eq!(stream2.read(&mut drain2).await.unwrap(), 0);
         });
 
-        let target1: ResolvedLocation =
-            NetLocation::from_str("first.example.com:443", None)
-                .unwrap()
-                .into();
+        let target1: ResolvedLocation = NetLocation::from_str("first.example.com:443", None)
+            .unwrap()
+            .into();
         let d1: Arc<dyn CarrierDialer> = dialer.clone();
         let transport1 = ClientTransport {
             route: d1.clone(),
@@ -2341,10 +2355,9 @@ mod tests {
         assert_eq!(conn1.client_stream.read(&mut eof1).await.unwrap(), 0);
         drop(conn1);
 
-        let target2: ResolvedLocation =
-            NetLocation::from_str("second.example.com:443", None)
-                .unwrap()
-                .into();
+        let target2: ResolvedLocation = NetLocation::from_str("second.example.com:443", None)
+            .unwrap()
+            .into();
         let d2: Arc<dyn CarrierDialer> = dialer.clone();
         let transport2 = ClientTransport {
             route: d2.clone(),
@@ -2379,7 +2392,9 @@ mod tests {
         let (client_io, server_io) = duplex(65536);
         let mut framed = client.frame_stream(Box::new(client_io));
         // Request and first datagram in one write, so one v6 record.
-        write_all(&mut framed, &[1, 6, 0, 0xde, 0xad]).await.unwrap();
+        write_all(&mut framed, &[1, 6, 0, 0xde, 0xad])
+            .await
+            .unwrap();
         framed.flush().await.unwrap();
         let err = server
             .setup_server_stream(Box::new(server_io))
@@ -2500,7 +2515,10 @@ mod tests {
             server.write_all(b"x").await.unwrap();
             server.shutdown().await.unwrap();
             assert_eq!(read_to_eof(&mut peer).await, b"\x00x", "v6={v6}");
-            assert!(still_open(&mut peer).await, "zero chunk, not close: v6={v6}");
+            assert!(
+                still_open(&mut peer).await,
+                "zero chunk, not close: v6={v6}"
+            );
         }
     }
 
@@ -2676,7 +2694,7 @@ mod tests {
         let v6_mode =
             (version == "v6").then(|| mode.and_then(SnellV6Mode::parse).unwrap_or_default());
         SnellServerHandler::new(
-            ShadowsocksCipher::try_from("aes-128-gcm").unwrap(),
+            "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap(),
             password,
             true,
             Arc::new(ClientProxySelector::new(Vec::new())),
@@ -2719,8 +2737,13 @@ mod tests {
 
     #[tokio::test]
     async fn userkey_first_request() {
-        let server =
-            users_server("v5", None, "test-psk-12345", "userkey", &[("alice", "alice-key")]);
+        let server = users_server(
+            "v5",
+            None,
+            "test-psk-12345",
+            "userkey",
+            &[("alice", "alice-key")],
+        );
         let ok = client_bytes(PSK, None, &request_with_id(CMD_CONNECT_V2, b"alice-key")).await;
         assert!(matches!(
             setup_with(&server, &ok).await,
@@ -2739,7 +2762,11 @@ mod tests {
         ));
         write_all(&mut peer, &request(CMD_PING)).await.unwrap();
         peer.flush().await.unwrap();
-        let error = server.setup_server_stream(Box::new(server_io)).await.err().unwrap();
+        let error = server
+            .setup_server_stream(Box::new(server_io))
+            .await
+            .err()
+            .unwrap();
         assert_eq!(error.to_string(), "responded to ping");
         let mut pong = [0u8; 1];
         peer.read_exact(&mut pong).await.unwrap();
@@ -2761,7 +2788,9 @@ mod tests {
                 Box::new(client_io) as Box<dyn AsyncStream>,
                 Arc::from(PSK),
             ));
-            write_all(&mut peer, &request_with_id(CMD_CONNECT_V2, b"alice-key")).await.unwrap();
+            write_all(&mut peer, &request_with_id(CMD_CONNECT_V2, b"alice-key"))
+                .await
+                .unwrap();
             peer.flush().await.unwrap();
             let Ok(TcpServerSetupResult::ReusableTcpForward { mut stream, .. }) =
                 server.setup_server_stream(Box::new(server_io)).await
@@ -2773,7 +2802,9 @@ mod tests {
             assert_eq!(read_to_eof(&mut peer).await, b"\x00x");
             send_zero_chunk(&mut peer).await;
             assert_eq!(stream.read(&mut [0u8; 8]).await.unwrap(), 0);
-            write_all(&mut peer, &request_with_id(CMD_CONNECT_V2, key)).await.unwrap();
+            write_all(&mut peer, &request_with_id(CMD_CONNECT_V2, key))
+                .await
+                .unwrap();
             peer.flush().await.unwrap();
             let next = stream.next_request().await;
             assert_eq!(next.is_ok(), accepted, "{key:?}");
@@ -2783,7 +2814,11 @@ mod tests {
     #[tokio::test]
     async fn psk_users_connect_on_v5_and_v6() {
         let users = [("alice", "alice-psk-0001"), ("bob", "bob-psk-000002")];
-        for (version, mode) in [("v5", None), ("v6", Some("default")), ("v6", Some("unshaped"))] {
+        for (version, mode) in [
+            ("v5", None),
+            ("v6", Some("default")),
+            ("v6", Some("unshaped")),
+        ] {
             let server = users_server(version, mode, "", "psk", &users);
             let v6_mode = mode.and_then(SnellV6Mode::parse);
             for (name, psk) in users {
@@ -2853,8 +2888,7 @@ mod tests {
     #[tokio::test]
     async fn replayed_v6_connection_is_not_checked() {
         let server = test_server(Some("v6"), None);
-        let bytes =
-            client_bytes(PSK, Some(SnellV6Mode::Default), &request(CMD_CONNECT)).await;
+        let bytes = client_bytes(PSK, Some(SnellV6Mode::Default), &request(CMD_CONNECT)).await;
         assert!(setup_with(&server, &bytes).await.is_ok());
         assert!(setup_with(&server, &bytes).await.is_ok());
     }
@@ -2908,7 +2942,9 @@ mod tests {
     async fn next_request_v6_udp_rejects_datagram_in_request_record() {
         let (mut server, mut peer) = tunnel_pair(true, true);
         end_session(&mut server, &mut peer).await;
-        write_all(&mut peer, &[1, CMD_UDP, 0, 0xde, 0xad]).await.unwrap();
+        write_all(&mut peer, &[1, CMD_UDP, 0, 0xde, 0xad])
+            .await
+            .unwrap();
         peer.flush().await.unwrap();
         let err = Box::new(server).next_request().await.err().unwrap();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
@@ -2964,7 +3000,10 @@ mod tests {
         let mut framed = test_client(Some("v4"), None).frame_stream(Box::new(client_io));
         write_all(&mut framed, &request(CMD_CONNECT)).await.unwrap();
         framed.flush().await.unwrap();
-        let result = server.setup_server_stream(Box::new(server_io)).await.unwrap();
+        let result = server
+            .setup_server_stream(Box::new(server_io))
+            .await
+            .unwrap();
         let TcpServerSetupResult::TcpForward {
             connection_success_response,
             ..
@@ -3031,7 +3070,7 @@ mod tests {
             vec![crate::address::NetLocationMask::ANY],
             ConnectAction::new_allow(None, ClientChainGroup::new(vec![chain])),
         )]));
-        let cipher = ShadowsocksCipher::try_from("aes-128-gcm").unwrap();
+        let cipher = "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
         let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
         let server = SnellServerHandler::new(
             cipher,
@@ -3054,7 +3093,9 @@ mod tests {
 
     /// One session: request + payload, zero chunk, everything until EOF.
     async fn e2e_session(conn: &mut Framed, cmd: u8, payload: &[u8]) -> Vec<u8> {
-        write_all(conn, &[request(cmd), payload.to_vec()].concat()).await.unwrap();
+        write_all(conn, &[request(cmd), payload.to_vec()].concat())
+            .await
+            .unwrap();
         send_zero_chunk(conn).await;
         read_to_eof(conn).await
     }
@@ -3073,14 +3114,25 @@ mod tests {
     async fn reuse_serves_mixed_sessions_then_ping() {
         for (version, mode) in e2e_cases() {
             let (mut conn, task) = connect_e2e(version, mode, false);
-            for (i, cmd) in [CMD_CONNECT_V2, CMD_CONNECT, CMD_CONNECT_V2].into_iter().enumerate() {
+            for (i, cmd) in [CMD_CONNECT_V2, CMD_CONNECT, CMD_CONNECT_V2]
+                .into_iter()
+                .enumerate()
+            {
                 let payload = format!("session {i}");
                 let got = e2e_session(&mut conn, cmd, payload.as_bytes()).await;
-                assert_eq!(got, [b"\x00", payload.as_bytes()].concat(), "{version} {mode:?} #{i}");
+                assert_eq!(
+                    got,
+                    [b"\x00", payload.as_bytes()].concat(),
+                    "{version} {mode:?} #{i}"
+                );
             }
             write_all(&mut conn, &request(CMD_PING)).await.unwrap();
             conn.flush().await.unwrap();
-            assert_eq!(read_to_eof(&mut conn).await, [0x01], "{version} {mode:?} pong");
+            assert_eq!(
+                read_to_eof(&mut conn).await,
+                [0x01],
+                "{version} {mode:?} pong"
+            );
             tokio::time::timeout(std::time::Duration::from_secs(5), task)
                 .await
                 .unwrap()
@@ -3093,17 +3145,31 @@ mod tests {
     async fn pipelined_request_is_served() {
         for (version, mode) in e2e_cases() {
             let (mut conn, _task) = connect_e2e(version, mode, false);
-            write_all(&mut conn, &[request(CMD_CONNECT_V2), b"one".to_vec()].concat())
-                .await
-                .unwrap();
+            write_all(
+                &mut conn,
+                &[request(CMD_CONNECT_V2), b"one".to_vec()].concat(),
+            )
+            .await
+            .unwrap();
             send_zero_chunk(&mut conn).await;
             // Second request goes out before the first reply is read.
-            write_all(&mut conn, &[request(CMD_CONNECT_V2), b"two".to_vec()].concat())
-                .await
-                .unwrap();
+            write_all(
+                &mut conn,
+                &[request(CMD_CONNECT_V2), b"two".to_vec()].concat(),
+            )
+            .await
+            .unwrap();
             send_zero_chunk(&mut conn).await;
-            assert_eq!(read_to_eof(&mut conn).await, b"\x00one", "{version} {mode:?}");
-            assert_eq!(read_to_eof(&mut conn).await, b"\x00two", "{version} {mode:?}");
+            assert_eq!(
+                read_to_eof(&mut conn).await,
+                b"\x00one",
+                "{version} {mode:?}"
+            );
+            assert_eq!(
+                read_to_eof(&mut conn).await,
+                b"\x00two",
+                "{version} {mode:?}"
+            );
         }
     }
 
@@ -3125,7 +3191,11 @@ mod tests {
             for i in 0..50u32 {
                 let payload = i.to_be_bytes();
                 let got = e2e_session(&mut conn, CMD_CONNECT_V2, &payload).await;
-                assert_eq!(got, [&[0u8][..], &payload].concat(), "{version} {mode:?} #{i}");
+                assert_eq!(
+                    got,
+                    [&[0u8][..], &payload].concat(),
+                    "{version} {mode:?} #{i}"
+                );
             }
         }
     }
@@ -3143,9 +3213,12 @@ mod tests {
     #[tokio::test]
     async fn client_disconnect_ends_connection() {
         let (mut conn, task) = connect_e2e("v4", None, false);
-        write_all(&mut conn, &[request(CMD_CONNECT_V2), b"half".to_vec()].concat())
-            .await
-            .unwrap();
+        write_all(
+            &mut conn,
+            &[request(CMD_CONNECT_V2), b"half".to_vec()].concat(),
+        )
+        .await
+        .unwrap();
         conn.flush().await.unwrap();
         drop(conn);
         tokio::time::timeout(std::time::Duration::from_secs(5), task)
@@ -3167,8 +3240,9 @@ mod tests {
         );
 
         let (client_io, server_io) = duplex(65536);
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
 
         let client_task = tokio::spawn(async move {
             let mut res = client
@@ -3189,9 +3263,7 @@ mod tests {
                 .await
                 .unwrap();
             let (mut stream, session) = match res {
-                TcpServerSetupResult::ReusableTcpForward { stream, session } => {
-                    (stream, session)
-                }
+                TcpServerSetupResult::ReusableTcpForward { stream, session } => (stream, session),
                 _ => panic!("expected ReusableTcpForward"),
             };
             assert_eq!(
@@ -3211,7 +3283,7 @@ mod tests {
 
         let server = test_server(Some("v5"), None).with_obfs(Some(SnellObfsMode::Http));
         let client = SnellClientHandler::new(
-            ShadowsocksCipher::try_from("aes-128-gcm").unwrap(),
+            "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap(),
             "test-psk-12345",
             false,
             Some("v5"),
@@ -3240,13 +3312,14 @@ mod tests {
                 .await
                 .unwrap();
             let (mut stream, session) = match res {
-                TcpServerSetupResult::ReusableTcpForward { stream, session } => {
-                    (stream, session)
-                }
+                TcpServerSetupResult::ReusableTcpForward { stream, session } => (stream, session),
                 _ => panic!("expected reusable forward"),
             };
             assert_eq!(session.remote_location.to_string(), "first.example.com:443");
-            assert_eq!(session.initial_remote_data.as_deref(), Some(b"req-1" as &[u8]));
+            assert_eq!(
+                session.initial_remote_data.as_deref(),
+                Some(b"req-1" as &[u8])
+            );
             stream.write_all(b"res-1").await.unwrap();
             stream.shutdown().await.unwrap();
             let mut drain = [0u8; 8];
@@ -3254,26 +3327,26 @@ mod tests {
 
             let next = stream.next_request().await.unwrap().unwrap();
             let (mut stream2, session2) = match next {
-                TcpServerSetupResult::ReusableTcpForward { stream, session } => {
-                    (stream, session)
-                }
+                TcpServerSetupResult::ReusableTcpForward { stream, session } => (stream, session),
                 _ => panic!("expected second reusable forward"),
             };
             assert_eq!(
                 session2.remote_location.to_string(),
                 "second.example.com:443"
             );
-            assert_eq!(session2.initial_remote_data.as_deref(), Some(b"req-2" as &[u8]));
+            assert_eq!(
+                session2.initial_remote_data.as_deref(),
+                Some(b"req-2" as &[u8])
+            );
             stream2.write_all(b"res-2").await.unwrap();
             stream2.shutdown().await.unwrap();
             let mut drain2 = [0u8; 8];
             assert_eq!(stream2.read(&mut drain2).await.unwrap(), 0);
         });
 
-        let target1: ResolvedLocation =
-            NetLocation::from_str("first.example.com:443", None)
-                .unwrap()
-                .into();
+        let target1: ResolvedLocation = NetLocation::from_str("first.example.com:443", None)
+            .unwrap()
+            .into();
         let d1: Arc<dyn CarrierDialer> = dialer.clone();
         let transport1 = ClientTransport {
             route: d1.clone(),
@@ -3293,10 +3366,9 @@ mod tests {
         assert_eq!(conn1.client_stream.read(&mut eof1).await.unwrap(), 0);
         drop(conn1);
 
-        let target2: ResolvedLocation =
-            NetLocation::from_str("second.example.com:443", None)
-                .unwrap()
-                .into();
+        let target2: ResolvedLocation = NetLocation::from_str("second.example.com:443", None)
+            .unwrap()
+            .into();
         let d2: Arc<dyn CarrierDialer> = dialer.clone();
         let transport2 = ClientTransport {
             route: d2.clone(),
@@ -3328,20 +3400,16 @@ mod tests {
     async fn snell_v3_tls_obfs_client_to_mock_server() {
         use crate::snell::obfs::SnellObfsMode;
 
-        let client = test_client_with_cipher(
-            "chacha20-ietf-poly1305",
-            Some("v3"),
-            None,
-        )
-        .with_obfs(
+        let client = test_client_with_cipher("chacha20-ietf-poly1305", Some("v3"), None).with_obfs(
             Some(SnellObfsMode::Tls),
             Some("obfs.example.com"),
             None,
         );
 
         let (client_io, mut server_mock) = duplex(65536);
-        let target: ResolvedLocation =
-            NetLocation::from_str("example.com:443", None).unwrap().into();
+        let target: ResolvedLocation = NetLocation::from_str("example.com:443", None)
+            .unwrap()
+            .into();
 
         let client_task = tokio::spawn(async move {
             let mut res = client

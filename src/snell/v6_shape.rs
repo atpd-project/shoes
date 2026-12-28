@@ -746,12 +746,14 @@ mod tests {
             }] = true;
             jitter[usize::from(p.target_jitter.is_some())] = true;
         }
-        assert!(styles
-            .iter()
-            .chain(&interleaves)
-            .chain(&budgets)
-            .chain(&jitter)
-            .all(|&x| x));
+        assert!(
+            styles
+                .iter()
+                .chain(&interleaves)
+                .chain(&budgets)
+                .chain(&jitter)
+                .all(|&x| x)
+        );
     }
 
     #[test]
@@ -955,62 +957,52 @@ mod tests {
                 golden.psk
             );
             assert_eq!(
-                p.prefix_lo,
-                golden.prefix_min_record,
+                p.prefix_lo, golden.prefix_min_record,
                 "prefix_lo mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.prefix_hi,
-                golden.prefix_max_record,
+                p.prefix_hi, golden.prefix_max_record,
                 "prefix_hi mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.pad_lo,
-                golden.pad_min,
+                p.pad_lo, golden.pad_min,
                 "pad_lo mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.pad_hi,
-                golden.pad_max,
+                p.pad_hi, golden.pad_max,
                 "pad_hi mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.always_padded,
-                golden.pad_count,
+                p.always_padded, golden.pad_count,
                 "always_padded mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.pad_every,
-                golden.pad_interval,
+                p.pad_every, golden.pad_interval,
                 "pad_every mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.small_payload,
-                golden.small_limit,
+                p.small_payload, golden.small_limit,
                 "small_payload mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.lead_records,
-                golden.write_first,
+                p.lead_records, golden.write_first,
                 "lead_records mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.lead_targets,
-                golden.write_seq,
+                p.lead_targets, golden.write_seq,
                 "lead_targets mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.targets,
-                golden.write_buckets,
+                p.targets, golden.write_buckets,
                 "targets mismatch for {}",
                 golden.psk
             );
@@ -1020,50 +1012,42 @@ mod tests {
                 None
             };
             assert_eq!(
-                p.target_jitter,
-                expected_jitter,
+                p.target_jitter, expected_jitter,
                 "target_jitter mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.target_spread_pct,
-                golden.write_jitter_pct,
+                p.target_spread_pct, golden.write_jitter_pct,
                 "target_spread_pct mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.interleave_rounds,
-                golden.mix_rounds,
+                p.interleave_rounds, golden.mix_rounds,
                 "interleave_rounds mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.budget_initial,
-                golden.chunk_initial,
+                p.budget_initial, golden.chunk_initial,
                 "budget_initial mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.budget_first,
-                golden.first_record_cap,
+                p.budget_first, golden.first_record_cap,
                 "budget_first mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.budget_max,
-                golden.chunk_max,
+                p.budget_max, golden.chunk_max,
                 "budget_max mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.budget_step,
-                golden.chunk_step,
+                p.budget_step, golden.chunk_step,
                 "budget_step mismatch for {}",
                 golden.psk
             );
             assert_eq!(
-                p.idle_reset_secs,
-                golden.idle_reset_secs,
+                p.idle_reset_secs, golden.idle_reset_secs,
                 "idle_reset_secs mismatch for {}",
                 golden.psk
             );
@@ -1099,30 +1083,22 @@ mod tests {
                 let seq = seq_gold.seq;
                 let prefix = p.prefix_len(seq);
                 assert_eq!(
-                    prefix,
-                    seq_gold.prefix_len,
+                    prefix, seq_gold.prefix_len,
                     "prefix_len mismatch for {} seq {}",
-                    golden.psk,
-                    seq
+                    golden.psk, seq
                 );
                 for (i, &payload) in [0, 1, 100, 1400].iter().enumerate() {
                     let pad_non_opening = p.padding_len(seq, payload, prefix, false);
                     assert_eq!(
-                        pad_non_opening,
-                        seq_gold.pad_non_opening[i],
+                        pad_non_opening, seq_gold.pad_non_opening[i],
                         "non-opening pad mismatch for {} seq {} payload {}",
-                        golden.psk,
-                        seq,
-                        payload
+                        golden.psk, seq, payload
                     );
                     let pad_opening = p.padding_len(seq, payload, prefix, true);
                     assert_eq!(
-                        pad_opening,
-                        seq_gold.pad_opening[i],
+                        pad_opening, seq_gold.pad_opening[i],
                         "opening pad mismatch for {} seq {} payload {}",
-                        golden.psk,
-                        seq,
-                        payload
+                        golden.psk, seq, payload
                     );
                 }
             }

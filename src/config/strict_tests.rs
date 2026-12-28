@@ -112,6 +112,8 @@ fn release_unknown_fields() {
         Tls,
         Vmess,
         Websocket,
+        HttpUpgrade,
+        Grpc,
         Xhttp,
         PortForward,
         Anytls,
@@ -132,6 +134,9 @@ fn release_unknown_fields() {
         Vmess,
         Anytls,
         Websocket,
+        HttpUpgrade,
+        Grpc,
+        Masque,
         PortForward,
         Hysteria2,
         TuicV5,
@@ -167,8 +172,18 @@ fn release_unknown_fields() {
 - address: '127.0.0.1:80'
   protocol: {type: trojan, password: p, shadowsocks: {cipher: aes-128-gcm, password: p}}
   rules: [{mask: '0.0.0.0/0', client_chain: {chain: [{pool: [direct]}]}}]
+- address: '127.0.0.1:81'
+  protocol: {type: httpupgrade, targets: [{path: /hu, protocol: {type: socks}}]}
+- address: '127.0.0.1:82'
+  protocol: {type: grpc, targets: [{service_name: gun, protocol: {type: socks}}]}
+- address: '127.0.0.1:83'
+  protocol: {type: masque, users: [{username: u, password: p}]}
 - client_group: local
   client_chain: {protocol: {type: portforward}}
+- client_group: hu_client
+  client_chain: {address: '127.0.0.1:81', protocol: {type: httpupgrade, path: /hu, protocol: {type: direct}}}
+- client_group: grpc_client
+  client_chain: {address: '127.0.0.1:82', protocol: {type: grpc, service_name: gun, protocol: {type: direct}}}
 - dns_group: test
   fake_ip: {max_entries: 100}
   dns_servers: [{url: system}]

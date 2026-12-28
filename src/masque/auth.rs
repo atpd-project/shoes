@@ -133,7 +133,9 @@ impl MasqueAuth {
             .decode(&raw[6..])
             .map_err(|_| self.rejection())?;
         let credentials = std::str::from_utf8(&decoded).map_err(|_| self.rejection())?;
-        let (username, password) = credentials.split_once(':').ok_or_else(|| self.rejection())?;
+        let (username, password) = credentials
+            .split_once(':')
+            .ok_or_else(|| self.rejection())?;
 
         let user = self
             .users

@@ -261,7 +261,7 @@ pub(super) fn client_protocol(
                 matching_path: config.matching_path,
                 matching_headers,
                 host: None,
-                protocol: Box::new(client_protocol(*config.protocol, None)),
+                protocol: Box::new(inner(*config.protocol)?),
             })
         }
         ClientProxyConfig::Grpc(config) => {
@@ -269,7 +269,7 @@ pub(super) fn client_protocol(
                 service_name: config.service_name,
                 matching_headers: config.matching_headers,
                 host: config.host,
-                protocol: Box::new(client_protocol(*config.protocol, None)),
+                protocol: Box::new(inner(*config.protocol)?),
             })
         }
         ClientProxyConfig::Xhttp(config) => {

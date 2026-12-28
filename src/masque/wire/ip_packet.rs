@@ -138,12 +138,7 @@ pub fn build_icmp_error(
     }
 }
 
-fn build_icmpv4_error(
-    orig_pkt: &[u8],
-    dst: Ipv4Addr,
-    src: Ipv4Addr,
-    kind: IcmpErrorKind,
-) -> Bytes {
+fn build_icmpv4_error(orig_pkt: &[u8], dst: Ipv4Addr, src: Ipv4Addr, kind: IcmpErrorKind) -> Bytes {
     let (icmp_type, icmp_code, rest_of_header) = match kind {
         IcmpErrorKind::NoRoute => (3u8, 0u8, 0u32),
         IcmpErrorKind::SourcePolicy => (3, 13, 0),
@@ -185,12 +180,7 @@ fn build_icmpv4_error(
     pkt.freeze()
 }
 
-fn build_icmpv6_error(
-    orig_pkt: &[u8],
-    dst: Ipv6Addr,
-    src: Ipv6Addr,
-    kind: IcmpErrorKind,
-) -> Bytes {
+fn build_icmpv6_error(orig_pkt: &[u8], dst: Ipv6Addr, src: Ipv6Addr, kind: IcmpErrorKind) -> Bytes {
     let (icmp_type, icmp_code, rest_of_header) = match kind {
         IcmpErrorKind::NoRoute => (1u8, 0u8, 0u32),
         IcmpErrorKind::SourcePolicy => (1, 1, 0),

@@ -11,13 +11,13 @@
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{ready, Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::Instant;
 
 use rand::Rng;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader, ReadBuf};
 
-use super::aead::{snell_kdf, Aead};
+use super::aead::{Aead, snell_kdf};
 use crate::async_stream::{
     AsyncFlushMessage, AsyncMessageStream, AsyncPing, AsyncReadMessage, AsyncShutdownMessage,
     AsyncStream, AsyncWriteMessage,
@@ -820,18 +820,22 @@ mod tests {
 
         let waker = std::task::Waker::noop();
         let mut cx = Context::from_waker(waker);
-        assert!(Pin::new(&mut writer)
-            .poll_write_message(&mut cx, &packet)
-            .is_pending());
+        assert!(
+            Pin::new(&mut writer)
+                .poll_write_message(&mut cx, &packet)
+                .is_pending()
+        );
 
         let reader_task = tokio::spawn(async move {
             let mut packets = Vec::new();
             loop {
                 let mut data = vec![0u8; 8192];
                 let mut read_buf = ReadBuf::new(&mut data);
-                std::future::poll_fn(|cx| Pin::new(&mut reader).poll_read_message(cx, &mut read_buf))
-                    .await
-                    .unwrap();
+                std::future::poll_fn(|cx| {
+                    Pin::new(&mut reader).poll_read_message(cx, &mut read_buf)
+                })
+                .await
+                .unwrap();
                 if read_buf.filled().is_empty() {
                     return packets;
                 }

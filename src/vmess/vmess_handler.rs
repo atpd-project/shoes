@@ -161,6 +161,7 @@ impl TcpServerHandler for VmessTcpServerHandler {
         let (fixed_header, remote_location) = Self::parse_header(&header)?;
         drop(header);
         self.build_stream(server_stream, stream_reader, fixed_header, remote_location)
+            .await
     }
 }
 
@@ -326,7 +327,7 @@ impl VmessTcpServerHandler {
         Ok((*fixed_header, remote_location))
     }
 
-    fn build_stream(
+    async fn build_stream(
         &self,
         server_stream: Box<dyn AsyncStream>,
         stream_reader: StreamReader,

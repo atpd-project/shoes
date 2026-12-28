@@ -242,7 +242,7 @@ impl TcpServerHandler for VlessTcpServerHandler {
                         "H2MUX",
                     ));
                 }
-                if let Address::Hostname(host) = remote_location.address()
+                if let crate::address::Address::Hostname(host) = remote_location.address()
                     && crate::uot::is_uot_magic_host(host)
                 {
                     if !self.udp_enabled {
@@ -782,7 +782,7 @@ mod tests {
 
     #[tokio::test]
     async fn uot_v2_non_connect_is_accepted_and_respects_udp_enabled() {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let make_req = || {
                 let mut request = vec![0];
                 request.extend_from_slice(&parse_uuid(USER_ID).unwrap());
@@ -799,7 +799,7 @@ mod tests {
             let (server_io, mut client) = tokio::io::duplex(4096);
             client.write_all(&make_req()).await.unwrap();
             assert!(
-                handler(None)
+                handler(false, None)
                     .setup_server_stream(Box::new(server_io))
                     .await
                     .is_err()

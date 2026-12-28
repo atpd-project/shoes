@@ -91,6 +91,7 @@ impl User {
             },
             Self::Hysteria2 => ResolvedServerProxyConfig::Hysteria2 {
                 password: "password".into(),
+                obfs: None,
                 udp_enabled: true,
             },
             Self::Tuic => ResolvedServerProxyConfig::TuicV5 {

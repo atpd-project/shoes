@@ -351,7 +351,7 @@ impl TcpClientHandler for TrojanTcpClientHandler {
 
     async fn setup_client_udp_bidirectional(
         &self,
-        mut client_stream: Box<dyn AsyncStream>,
+        client_stream: Box<dyn AsyncStream>,
         target: ResolvedLocation,
     ) -> std::io::Result<Box<dyn AsyncMessageStream>> {
         if !self.udp_enabled {
@@ -550,10 +550,8 @@ mod tests {
         assert!(client_handler.supports_udp_over_tcp());
 
         // Connect client and server
-        let client_fut = client_handler.setup_client_udp_bidirectional(
-            Box::new(client_io),
-            target.clone().into(),
-        );
+        let client_fut = client_handler
+            .setup_client_udp_bidirectional(Box::new(client_io), target.clone().into());
         let server_fut = server_handler.setup_server_stream(Box::new(server_io));
 
         let (mut client_msg_stream, server_res) = tokio::try_join!(client_fut, server_fut).unwrap();

@@ -55,10 +55,13 @@ fn validate_path(path: Option<&str>) -> io::Result<()> {
 fn validate_headers(headers: Option<&HashMap<String, String>>, is_server: bool) -> io::Result<()> {
     if let Some(headers) = headers {
         for (name, value) in headers {
-            let header_name = http::header::HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP header name"))?;
-            http::HeaderValue::from_str(value)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP header value"))?;
+            let header_name =
+                http::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP header name")
+                })?;
+            http::HeaderValue::from_str(value).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "invalid HTTP header value")
+            })?;
             let lower = header_name.as_str().to_ascii_lowercase();
             if !is_server && matches!(lower.as_str(), "upgrade" | "connection") {
                 return Err(io::Error::new(
@@ -146,9 +149,8 @@ impl ParsedHttpData {
             }
         }
 
-        let first_line = first_line.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "empty HTTP request")
-        })?;
+        let first_line = first_line
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "empty HTTP request"))?;
 
         Ok(Self {
             first_line,
@@ -267,7 +269,11 @@ impl TcpClientHandler for HttpUpgradeTcpClientHandler {
         transport: ClientTransport<'_>,
         target: ResolvedLocation,
     ) -> io::Result<TcpClientSetupResult> {
-        let transport = transport.wrap(|stream| self.setup_client_stream(stream));
+        let open = transport.open;
+        let transport = ClientTransport {
+            route: transport.route,
+            open: Box::pin(async move { self.setup_client_stream(open.await?).await }),
+        };
         self.handler.connect_client_tcp(transport, target).await
     }
 
@@ -276,7 +282,11 @@ impl TcpClientHandler for HttpUpgradeTcpClientHandler {
         transport: ClientTransport<'_>,
         target: ResolvedLocation,
     ) -> io::Result<Box<dyn AsyncMessageStream>> {
-        let transport = transport.wrap(|stream| self.setup_client_stream(stream));
+        let open = transport.open;
+        let transport = ClientTransport {
+            route: transport.route,
+            open: Box::pin(async move { self.setup_client_stream(open.await?).await }),
+        };
         self.handler.connect_client_udp(transport, target).await
     }
 
@@ -290,13 +300,6 @@ impl TcpClientHandler for HttpUpgradeTcpClientHandler {
 
     fn validate_alpn(&self, alpn: Option<&[u8]>) -> io::Result<()> {
         self.handler.validate_alpn(alpn)
-    }
-
-    async fn try_reuse_tcp_stream(
-        &self,
-        target: &ResolvedLocation,
-    ) -> io::Result<Option<TcpClientSetupResult>> {
-        self.handler.try_reuse_tcp_stream(target).await
     }
 
     async fn setup_client_tcp_stream(
@@ -382,7 +385,10 @@ impl TcpServerHandler for HttpUpgradeTcpServerHandler {
 
         let request_path = first_line
             .strip_prefix("GET ")
-            .and_then(|line| line.strip_suffix(" HTTP/1.1").or_else(|| line.strip_suffix(" HTTP/1.0")))
+            .and_then(|line| {
+                line.strip_suffix(" HTTP/1.1")
+                    .or_else(|| line.strip_suffix(" HTTP/1.0"))
+            })
             .filter(|path| path.starts_with('/') && !path.bytes().any(|b| b.is_ascii_whitespace()));
 
         let valid_host = request_headers.get("host").is_some_and(|host| {
@@ -421,7 +427,8 @@ impl TcpServerHandler for HttpUpgradeTcpServerHandler {
             return Err(reject_upgrade(&mut server_stream, "404 Not Found").await);
         };
 
-        let response = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+        let response =
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
         server_stream.write_all(response.as_bytes()).await?;
         server_stream.flush().await?;
 
@@ -500,7 +507,10 @@ mod tests {
         let (client_io, server_io) = tokio::io::duplex(4096);
 
         let server_task = tokio::spawn(async move {
-            let res = server_handler.setup_server_stream(Box::new(server_io)).await.unwrap();
+            let res = server_handler
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap();
             let TcpServerSetupResult::Session(session) = res else {
                 panic!("expected session");
             };
@@ -546,7 +556,10 @@ mod tests {
         let (client_io, server_io) = tokio::io::duplex(4096);
 
         let server_task = tokio::spawn(async move {
-            let res = server_handler.setup_server_stream(Box::new(server_io)).await.unwrap();
+            let res = server_handler
+                .setup_server_stream(Box::new(server_io))
+                .await
+                .unwrap();
             let TcpServerSetupResult::Session(session) = res else {
                 panic!("expected session");
             };
@@ -589,7 +602,8 @@ mod tests {
 
         let Err(err) = server_handler
             .setup_server_stream(Box::new(server_io))
-            .await else {
+            .await
+        else {
             panic!("expected error");
         };
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -617,7 +631,8 @@ mod tests {
 
         let Err(err) = server_handler
             .setup_server_stream(Box::new(server_io))
-            .await else {
+            .await
+        else {
             panic!("expected error");
         };
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);

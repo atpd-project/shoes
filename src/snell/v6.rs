@@ -31,15 +31,15 @@
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{ready, Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rand::Rng;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader, ReadBuf};
 
-use super::aead::{snell_kdf, Aead};
+use super::aead::{Aead, snell_kdf};
 use super::v4::increment_nonce;
-use super::v6_shape::{ShapeProfile, ShapeState, RECORD_LEN_MAX, SALT_LEN};
+use super::v6_shape::{RECORD_LEN_MAX, SALT_LEN, ShapeProfile, ShapeState};
 use crate::async_stream::{
     AsyncFlushMessage, AsyncMessageStream, AsyncPing, AsyncReadMessage, AsyncShutdownMessage,
     AsyncStream, AsyncWriteMessage,
@@ -700,10 +700,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for V6Conn<S> {
                 };
                 return Poll::Ready(Ok(()));
             }
-            if !ready!(this
-                .recv
-                .poll_step(&mut this.io, cx, &this.framing, &this.psk))?
-            {
+            if !ready!(
+                this.recv
+                    .poll_step(&mut this.io, cx, &this.framing, &this.psk)
+            )? {
                 // Clean EOF between records: a zero chunk or the peer closed.
                 return Poll::Ready(Ok(()));
             }
@@ -1181,7 +1181,11 @@ mod tests {
 
     #[tokio::test]
     async fn write_message_retry_after_flush_sends_packet_once() {
-        for mode in [SnellV6Mode::Default, SnellV6Mode::Unshaped, SnellV6Mode::UnsafeRaw] {
+        for mode in [
+            SnellV6Mode::Default,
+            SnellV6Mode::Unshaped,
+            SnellV6Mode::UnsafeRaw,
+        ] {
             let psk: Arc<[u8]> = Arc::from(b"v6-unit-psk".as_slice());
             let (a, b) = tokio::io::duplex(64);
             let mut writer = V6Conn::new(a, Arc::clone(&psk), V6Codec::new(mode, &psk));
@@ -1190,9 +1194,11 @@ mod tests {
 
             let waker = std::task::Waker::noop();
             let mut cx = Context::from_waker(waker);
-            assert!(Pin::new(&mut writer)
-                .poll_write_message(&mut cx, &packet)
-                .is_pending());
+            assert!(
+                Pin::new(&mut writer)
+                    .poll_write_message(&mut cx, &packet)
+                    .is_pending()
+            );
 
             let reader_task = tokio::spawn(async move {
                 let mut packets = Vec::new();
@@ -1232,7 +1238,8 @@ mod tests {
         for golden in GOLDEN_CASES {
             let codec = V6Codec::new(SnellV6Mode::Default, golden.psk_bytes);
             let mut send = SendHalf::with_salt(golden.psk_bytes, &codec.0, FIXED_SALT);
-            send.push_stream(&codec.0, &FIXED_REQUEST, 1_700_000_000).unwrap();
+            send.push_stream(&codec.0, &FIXED_REQUEST, 1_700_000_000)
+                .unwrap();
             assert_eq!(
                 to_hex(&send.out),
                 golden.first_encoded_record_hex,
@@ -1254,8 +1261,7 @@ mod tests {
             };
             let (_, decoded) = tokio::join!(feed, read);
             assert_eq!(
-                decoded,
-                FIXED_REQUEST,
+                decoded, FIXED_REQUEST,
                 "decoded request mismatch for {}",
                 golden.psk
             );

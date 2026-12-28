@@ -6,6 +6,8 @@ mod anytls_uot;
 mod connection_relay;
 #[path = "cases/integration/fake_dns.rs"]
 mod fake_dns;
+#[path = "cases/integration/grpc_singbox.rs"]
+mod grpc_singbox;
 #[path = "cases/integration/h2mux_backpressure.rs"]
 mod h2mux_backpressure;
 #[path = "cases/integration/h2mux_connection_reuse.rs"]
@@ -16,14 +18,12 @@ mod h2mux_singbox;
 mod hostname_sniffing;
 #[path = "cases/integration/http2_proxy.rs"]
 mod http2_proxy;
-#[path = "cases/integration/grpc_singbox.rs"]
-mod grpc_singbox;
-#[path = "cases/integration/httpupgrade_singbox.rs"]
-mod httpupgrade_singbox;
 #[path = "cases/integration/http_host_sniffing.rs"]
 mod http_host_sniffing;
 #[path = "cases/http_proxy_support.rs"]
 mod http_proxy_support;
+#[path = "cases/integration/httpupgrade_singbox.rs"]
+mod httpupgrade_singbox;
 #[path = "cases/integration/hysteria2_integration.rs"]
 mod hysteria2;
 #[path = "cases/integration/hysteria2_udp_integration.rs"]

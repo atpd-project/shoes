@@ -102,7 +102,10 @@ pub(crate) async fn drain_h3_requests_on_shutdown(
     while requests.join_next().await.is_some() {}
 }
 
-pub(crate) async fn serve_h3(server: &MasqueServer, connection: quinn::Connection) -> io::Result<()> {
+pub(crate) async fn serve_h3(
+    server: &MasqueServer,
+    connection: quinn::Connection,
+) -> io::Result<()> {
     let peer = connection.remote_address();
     let peer_authenticated_by_mtls = connection.peer_identity().is_some();
     let mut driver = h3::server::builder()
@@ -197,20 +200,20 @@ async fn dispatch_h3_request(
     let protocol = request.extensions().get::<h3::ext::Protocol>().copied();
     match protocol {
         None => {
-            if let Err(rejection) =
-                ctx.auth
-                    .verify_headers(request.headers(), false, ctx.peer_authenticated_by_mtls)
-                    .await
+            if let Err(rejection) = ctx
+                .auth
+                .verify_headers(request.headers(), false, ctx.peer_authenticated_by_mtls)
+                .await
             {
                 return send_empty_response(&mut stream, rejection.into_response()).await;
             }
             connect::handle_connect_h3(ctx, request, stream).await
         }
         Some(proto) if proto == h3::ext::Protocol::CONNECT_UDP => {
-            if let Err(rejection) =
-                ctx.auth
-                    .verify_headers(request.headers(), false, ctx.peer_authenticated_by_mtls)
-                    .await
+            if let Err(rejection) = ctx
+                .auth
+                .verify_headers(request.headers(), false, ctx.peer_authenticated_by_mtls)
+                .await
             {
                 return send_empty_response(&mut stream, rejection.into_response()).await;
             }

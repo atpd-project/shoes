@@ -568,11 +568,6 @@ pub(super) fn resolve_server_proxy_config(
                 protocol,
             })
         }
-        ServerProxyConfig::Hysteria2 {
-            obfs: Some(obfs), ..
-        } => {
-            obfs.validate()?;
-        }
         ServerProxyConfig::Xhttp(config) => {
             let protocol = Box::new(resolve_server_proxy_config(
                 *config.protocol,

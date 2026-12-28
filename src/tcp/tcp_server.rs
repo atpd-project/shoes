@@ -12,7 +12,6 @@ use crate::tcp_factory::tcp_client_handler_factory::create_tcp_client_proxy_sele
 #[cfg(unix)]
 use crate::tcp_factory::tcp_server_handler_factory::create_tcp_server_handler;
 
-use super::relay::{send_initial, send_prefix};
 use crate::async_stream::{AsyncFlushMessage, AsyncMessageStream, AsyncStream};
 use crate::config::{BindLocation, ResolvedConfig, ResolvedServerConfig, TcpConfig, Transport};
 use crate::copy_bidirectional::copy_spliceable;
@@ -192,9 +191,20 @@ pub(crate) async fn process_stream_with_permit<AS: AsyncStream + 'static>(
     };
 
     let mut setup_result = setup_result;
-    while let TcpServerSetupResult::ReusableTcpForward { mut stream, session } = setup_result {
-        if !forward_tcp(&mut *stream, session, source, resolver.clone(), setup_timeout, true)
-            .await?
+    while let TcpServerSetupResult::ReusableTcpForward {
+        mut stream,
+        session,
+    } = setup_result
+    {
+        if !forward_tcp(
+            &mut *stream,
+            session,
+            source,
+            resolver.clone(),
+            setup_timeout,
+            true,
+        )
+        .await?
         {
             return Ok(());
         }
@@ -222,8 +232,15 @@ pub(crate) async fn process_stream_with_permit<AS: AsyncStream + 'static>(
                 initial_remote_data,
                 proxy_selector,
             };
-            forward_tcp(&mut *server_stream, session, source, resolver, setup_timeout, false)
-                .await?;
+            forward_tcp(
+                &mut *server_stream,
+                session,
+                source,
+                resolver,
+                setup_timeout,
+                false,
+            )
+            .await?;
             Ok(())
         }
         TcpServerSetupResult::BidirectionalUdp {
@@ -374,8 +391,12 @@ async fn forward_tcp(
     let routed = match setup_client_stream_future.await {
         Ok(Ok(routed)) => routed,
         Ok(Err(e)) => {
-            send_connect_failure(&mut server_stream, connection_failure_response, e.kind().into())
-                .await;
+            send_connect_failure(
+                &mut server_stream,
+                connection_failure_response,
+                e.kind().into(),
+            )
+            .await;
             return Err(std::io::Error::new(
                 e.kind(),
                 format!("failed to setup client stream to {remote_location}: {e}"),
@@ -822,11 +843,7 @@ async fn start_tcp_servers(
                                     }
                                     if let Err(e) =
                                         crate::snell::quic_proxy::run_snell_quic_proxy_listener(
-                                            udp_socket,
-                                            psk,
-                                            auth,
-                                            selector,
-                                            resolver,
+                                            udp_socket, psk, auth, selector, resolver,
                                         )
                                         .await
                                     {
@@ -865,10 +882,7 @@ async fn start_tcp_servers(
                                     }
                                     if let Err(e) =
                                         crate::shadowsocks::run_shadowsocks_udp_listener(
-                                            udp_socket,
-                                            ss_config,
-                                            selector,
-                                            resolver,
+                                            udp_socket, ss_config, selector, resolver,
                                         )
                                         .await
                                     {
@@ -953,8 +967,16 @@ mod snell_quic_proxy_tests {
 
     fn snell(users: &[(&str, &str)], authentication: Option<&str>) -> ResolvedServerProxyConfig {
         ResolvedServerProxyConfig::Snell {
-            cipher: "aes-128-gcm".into(),
-            password: if authentication == Some("psk") { "" } else { "shared" }.into(),
+            cipher: crate::config::Compiled::new(
+                "aes-128-gcm".into(),
+                "aes-128-gcm".parse().unwrap(),
+            ),
+            password: if authentication == Some("psk") {
+                ""
+            } else {
+                "shared"
+            }
+            .into(),
             udp_enabled: true,
             version: Some("v5".into()),
             mode: None,

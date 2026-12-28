@@ -318,11 +318,11 @@ async fn relay_connect_stream(
     .await?;
     drop(prefix);
 
-    let result = crate::copy_bidirectional::copy_bidirectional(
+    let result = crate::copy_bidirectional::copy_spliceable(
         &mut stream,
         &mut upstream.client_stream,
         false,
-        false,
+        Some(crate::util::SHUTDOWN_TIMEOUT),
     )
     .await;
     crate::util::shutdown_stream_pair(&mut stream, &mut upstream.client_stream).await;

@@ -141,7 +141,9 @@ pub(crate) fn create_with_hop_context(
             obfs_uri,
         } => {
             let mut handler = SnellClientHandler::new(
-                ShadowsocksCipher::try_from(cipher.as_str()).expect("cipher validated"),
+                cipher
+                    .parse::<ShadowsocksCipher>()
+                    .expect("cipher validated"),
                 &password,
                 udp_enabled,
                 version.as_deref(),
@@ -592,7 +594,7 @@ fn create_httpupgrade_handler(
         httpupgrade_config.matching_path.as_deref(),
         httpupgrade_config.matching_headers.as_ref(),
     )?;
-    let authority = crate::http2::client::format_authority(context.hop_location);
+    let authority = context.hop_location.authority();
     let ResolvedHttpUpgradeClientConfig {
         matching_path,
         matching_headers,
@@ -609,19 +611,16 @@ fn create_httpupgrade_handler(
             .or_insert(host);
     }
 
-    let handler = create_with_hop_context(
-        *protocol,
-        context.hop_location,
-        None,
-        context.resolver,
-    )?;
+    let handler = create_with_hop_context(*protocol, context.hop_location, None, context.resolver)?;
 
-    Ok(Box::new(crate::httpupgrade::HttpUpgradeTcpClientHandler::new(
-        authority,
-        matching_path,
-        matching_headers,
-        handler,
-    )))
+    Ok(Box::new(
+        crate::httpupgrade::HttpUpgradeTcpClientHandler::new(
+            authority,
+            matching_path,
+            matching_headers,
+            handler,
+        ),
+    ))
 }
 
 fn create_grpc_handler(
@@ -634,12 +633,7 @@ fn create_grpc_handler(
         host,
         protocol,
     } = grpc_config;
-    let handler = create_with_hop_context(
-        *protocol,
-        context.hop_location,
-        None,
-        context.resolver,
-    )?;
+    let handler = create_with_hop_context(*protocol, context.hop_location, None, context.resolver)?;
     Ok(Box::new(crate::grpc::GrpcTcpClientHandler::new(
         handler.into(),
         service_name,

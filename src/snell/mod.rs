@@ -9,6 +9,6 @@ pub mod snell_handler;
 pub mod snell_udp_stream;
 pub mod v4;
 pub mod v6;
-pub mod v6_shape;
 #[cfg(test)]
 pub(crate) mod v6_golden_data;
+pub mod v6_shape;

@@ -742,7 +742,10 @@ pub type WebsocketServerConfig =
     WebsocketServerRecord<ServerProxyConfig, ConfigSelection<RuleConfig>>;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(bound(deserialize = "P: Deserialize<'de>, R: Deserialize<'de>"))]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "P: Deserialize<'de>, R: Deserialize<'de>")
+)]
 pub struct HttpUpgradeServerRecord<P, R> {
     #[serde(alias = "path", default)]
     pub matching_path: Option<String>,
@@ -759,7 +762,10 @@ pub type HttpUpgradeServerConfig =
     HttpUpgradeServerRecord<ServerProxyConfig, ConfigSelection<RuleConfig>>;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(bound(deserialize = "P: Deserialize<'de>, R: Deserialize<'de>"))]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "P: Deserialize<'de>, R: Deserialize<'de>")
+)]
 pub struct GrpcServerRecord<P, R> {
     #[serde(
         alias = "service",

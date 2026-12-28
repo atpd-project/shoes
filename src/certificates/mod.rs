@@ -464,7 +464,10 @@ fn validate_acme(config: &AcmeConfig) -> io::Result<()> {
     // Only DNS-01 can prove control of a wildcard name.
     let dns01 = matches!(config.challenge, ChallengeConfig::AcmeDns { .. });
     for domain in &config.domains {
-        let name = domain.strip_prefix("*.").filter(|_| dns01).unwrap_or(domain);
+        let name = domain
+            .strip_prefix("*.")
+            .filter(|_| dns01)
+            .unwrap_or(domain);
         if domain.len() > 253
             || !name.contains('.')
             || name.parse::<std::net::IpAddr>().is_ok()
@@ -508,18 +511,28 @@ fn validate_acme(config: &AcmeConfig) -> io::Result<()> {
     {
         let url = acme::validate_url_for(server_url, "ACME-DNS")?;
         if url.query().is_some() {
-            return Err(invalid("ACME-DNS server_url must not contain a query string"));
+            return Err(invalid(
+                "ACME-DNS server_url must not contain a query string",
+            ));
         }
         if username.trim().is_empty() || http::HeaderValue::from_str(username).is_err() {
-            return Err(invalid("ACME-DNS username must be a non-empty HTTP header value"));
+            return Err(invalid(
+                "ACME-DNS username must be a non-empty HTTP header value",
+            ));
         }
         if password.0.trim().is_empty() || http::HeaderValue::from_str(&password.0).is_err() {
-            return Err(invalid("ACME-DNS password must be a non-empty HTTP header value"));
+            return Err(invalid(
+                "ACME-DNS password must be a non-empty HTTP header value",
+            ));
         }
         if subdomain.is_empty()
-            || !subdomain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !subdomain
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         {
-            return Err(invalid("ACME-DNS subdomain must contain only letters, digits and '-'"));
+            return Err(invalid(
+                "ACME-DNS subdomain must contain only letters, digits and '-'",
+            ));
         }
         // acme-dns keeps only the 2 newest TXT values per subdomain, and all are published before validation.
         if config.domains.len() > 2 {
@@ -529,7 +542,9 @@ fn validate_acme(config: &AcmeConfig) -> io::Result<()> {
         }
         // One wait per order; keep it well inside the 600 s order deadline.
         if propagation_delay.is_some_and(|delay| delay > 300) {
-            return Err(invalid("ACME-DNS propagation_delay cannot exceed 300 seconds"));
+            return Err(invalid(
+                "ACME-DNS propagation_delay cannot exceed 300 seconds",
+            ));
         }
     }
     if let Some(path) = &config.ca_cert {

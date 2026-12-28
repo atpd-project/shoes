@@ -278,7 +278,7 @@ mod tests {
         });
 
         let password = "test-legacy-password";
-        let cipher = ShadowsocksCipher::try_from("aes-128-gcm").unwrap();
+        let cipher = "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
         let ss_config = ShadowsocksConfig::Legacy {
             cipher,
             password: password.to_string(),
@@ -286,7 +286,7 @@ mod tests {
 
         let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
         let selector = Arc::new(
-            crate::tcp::tcp_client_handler_factory::create_test_selector(
+            crate::tcp_factory::tcp_client_handler_factory::create_test_selector(
                 vec![crate::config::ResolvedRuleConfig::default()],
                 resolver.clone(),
             )
@@ -354,7 +354,7 @@ mod tests {
             }
         });
 
-        let cipher = ShadowsocksCipher::try_from("aes-128-gcm").unwrap();
+        let cipher = "aes-128-gcm".parse::<ShadowsocksCipher>().unwrap();
         let key_bytes = vec![0x33u8; 16].into_boxed_slice();
         let ss_config = ShadowsocksConfig::Aead2022 {
             cipher,
@@ -364,7 +364,7 @@ mod tests {
 
         let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
         let selector = Arc::new(
-            crate::tcp::tcp_client_handler_factory::create_test_selector(
+            crate::tcp_factory::tcp_client_handler_factory::create_test_selector(
                 vec![crate::config::ResolvedRuleConfig::default()],
                 resolver.clone(),
             )

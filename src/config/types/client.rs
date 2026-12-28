@@ -429,7 +429,10 @@ pub enum ClientProxyConfig {
         #[serde(skip_serializing_if = "Option::is_none")]
         h2mux: Option<H2MuxConfig>,
     },
-    #[serde(deserialize_with = "deserialize_snell_client", serialize_with = "serialize_snell_client")]
+    #[serde(
+        deserialize_with = "deserialize_snell_client",
+        serialize_with = "serialize_snell_client"
+    )]
     Snell {
         cipher: String,
         password: String,

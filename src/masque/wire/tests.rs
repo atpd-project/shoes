@@ -208,7 +208,10 @@ fn capsule_decoder_rejects_oversized_and_malformed() {
     encode_varint(65_000, &mut wire).unwrap();
     let mut dec = CapsuleDecoder::with_max_capsule_size(1_200);
     dec.feed(&wire);
-    assert!(matches!(dec.next_capsule(), Err(WireError::TooLarge { .. })));
+    assert!(matches!(
+        dec.next_capsule(),
+        Err(WireError::TooLarge { .. })
+    ));
 
     // Empty ADDRESS_REQUEST is malformed
     let empty_req = encode_capsule(&Capsule::AddressRequest(vec![]));
@@ -256,31 +259,36 @@ fn capsule_decoder_rejects_oversized_and_malformed() {
 
 #[test]
 fn udp_uri_template_matching() {
-    let tpl = UdpUriTemplate::parse("/.well-known/masque/udp/{target_host}/{target_port}/").unwrap();
+    let tpl =
+        UdpUriTemplate::parse("/.well-known/masque/udp/{target_host}/{target_port}/").unwrap();
 
     assert_eq!(
-        tpl.match_path("/.well-known/masque/udp/192.0.2.1/443/").unwrap(),
+        tpl.match_path("/.well-known/masque/udp/192.0.2.1/443/")
+            .unwrap(),
         Some(TargetHostPort {
             host: "192.0.2.1".into(),
             port: 443,
         })
     );
     assert_eq!(
-        tpl.match_path("/.well-known/masque/udp/dns.example.com/53/").unwrap(),
+        tpl.match_path("/.well-known/masque/udp/dns.example.com/53/")
+            .unwrap(),
         Some(TargetHostPort {
             host: "dns.example.com".into(),
             port: 53,
         })
     );
     assert_eq!(
-        tpl.match_path("/.well-known/masque/udp/2001%3Adb8%3A%3A1/443/").unwrap(),
+        tpl.match_path("/.well-known/masque/udp/2001%3Adb8%3A%3A1/443/")
+            .unwrap(),
         Some(TargetHostPort {
             host: "2001:db8::1".into(),
             port: 443,
         })
     );
     assert_eq!(
-        tpl.match_path("/.well-known/masque/udp/%5B%3A%3A1%5D/443/").unwrap(),
+        tpl.match_path("/.well-known/masque/udp/%5B%3A%3A1%5D/443/")
+            .unwrap(),
         Some(TargetHostPort {
             host: "::1".into(),
             port: 443,
@@ -289,15 +297,35 @@ fn udp_uri_template_matching() {
 
     // Path structure mismatches -> Ok(None) (404)
     assert_eq!(tpl.match_path("/other/192.0.2.1/443/").unwrap(), None);
-    assert_eq!(tpl.match_path("/.well-known/masque/udp/192.0.2.1/").unwrap(), None);
-    assert_eq!(tpl.match_path("/.well-known/masque/udp/192.0.2.1/443").unwrap(), None);
+    assert_eq!(
+        tpl.match_path("/.well-known/masque/udp/192.0.2.1/")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        tpl.match_path("/.well-known/masque/udp/192.0.2.1/443")
+            .unwrap(),
+        None
+    );
 
     // Invalid captured variable -> Err (400)
-    assert!(tpl.match_path("/.well-known/masque/udp/192.0.2.1/0/").is_err());
-    assert!(tpl.match_path("/.well-known/masque/udp/192.0.2.1/99999/").is_err());
-    assert!(tpl.match_path("/.well-known/masque/udp/192.0.2.1/abc/").is_err());
+    assert!(
+        tpl.match_path("/.well-known/masque/udp/192.0.2.1/0/")
+            .is_err()
+    );
+    assert!(
+        tpl.match_path("/.well-known/masque/udp/192.0.2.1/99999/")
+            .is_err()
+    );
+    assert!(
+        tpl.match_path("/.well-known/masque/udp/192.0.2.1/abc/")
+            .is_err()
+    );
     assert!(tpl.match_path("/.well-known/masque/udp//443/").is_err());
-    assert!(tpl.match_path("/.well-known/masque/udp/bad%ZZhost/443/").is_err());
+    assert!(
+        tpl.match_path("/.well-known/masque/udp/bad%ZZhost/443/")
+            .is_err()
+    );
 
     // Invalid templates rejected at parse
     assert!(UdpUriTemplate::parse("/.well-known/masque/udp/{target_host}/").is_err());
@@ -323,14 +351,16 @@ fn ip_uri_template_matching() {
         })
     );
     assert_eq!(
-        tpl.match_path("/.well-known/masque/ip/192.0.2.0%2F24/6/").unwrap(),
+        tpl.match_path("/.well-known/masque/ip/192.0.2.0%2F24/6/")
+            .unwrap(),
         Some(IpTunnelTarget {
             target: Some("192.0.2.0/24".into()),
             ipproto: Some(6),
         })
     );
     assert_eq!(
-        tpl.match_path("/.well-known/masque/ip/2001%3Adb8%3A%3A%2F32/*/").unwrap(),
+        tpl.match_path("/.well-known/masque/ip/2001%3Adb8%3A%3A%2F32/*/")
+            .unwrap(),
         Some(IpTunnelTarget {
             target: Some("2001:db8::/32".into()),
             ipproto: None,
@@ -359,9 +389,18 @@ fn ip_uri_template_matching() {
     assert_eq!(tpl.match_path("/.well-known/masque/ip/*/").unwrap(), None);
 
     // Invalid variables -> Err (400)
-    assert!(tpl.match_path("/.well-known/masque/ip/192.0.2.1%2F24/*/").is_err());
-    assert!(tpl.match_path("/.well-known/masque/ip/192.0.2.0%2F33/*/").is_err());
-    assert!(tpl.match_path("/.well-known/masque/ip/2001:db8::/*/").is_err());
+    assert!(
+        tpl.match_path("/.well-known/masque/ip/192.0.2.1%2F24/*/")
+            .is_err()
+    );
+    assert!(
+        tpl.match_path("/.well-known/masque/ip/192.0.2.0%2F33/*/")
+            .is_err()
+    );
+    assert!(
+        tpl.match_path("/.well-known/masque/ip/2001:db8::/*/")
+            .is_err()
+    );
     assert!(tpl.match_path("/.well-known/masque/ip/*/256/").is_err());
     assert!(tpl.match_path("/.well-known/masque/ip/*/tcp/").is_err());
 

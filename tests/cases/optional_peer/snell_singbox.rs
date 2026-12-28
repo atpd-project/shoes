@@ -67,9 +67,9 @@ async fn singbox_client_to_shoes(
         for _ in 0..sessions {
             let stream = support::connect(entry, &target).await?;
             // exchange() asserts; run it in a task so a refused session is an Err.
-            tokio::spawn(support::exchange(stream)).await.map_err(|_| {
-                std::io::Error::other("echo mismatch: the session was refused")
-            })??;
+            tokio::spawn(support::exchange(stream))
+                .await
+                .map_err(|_| std::io::Error::other("echo mismatch: the session was refused"))??;
         }
         if udp {
             let echo = start_udp_echo_server("127.0.0.1", 0).await?;
@@ -181,8 +181,14 @@ async fn singbox_psk_users_client() -> TestResult {
     ]);
     for (outbound, shoes) in [
         (json!({"version": 5}), json!({"version": "v5"})),
-        (json!({"version": 6, "mode": "default"}), json!({"version": "v6", "mode": "default"})),
-        (json!({"version": 6, "mode": "unshaped"}), json!({"version": "v6", "mode": "unshaped"})),
+        (
+            json!({"version": 6, "mode": "default"}),
+            json!({"version": "v6", "mode": "default"}),
+        ),
+        (
+            json!({"version": 6, "mode": "unshaped"}),
+            json!({"version": "v6", "mode": "unshaped"}),
+        ),
     ] {
         let mut outbound = outbound;
         outbound["psk"] = "bob-psk-000002".into();
@@ -209,7 +215,10 @@ async fn singbox_wrong_userkey_is_refused() -> TestResult {
         false,
     )
     .await;
-    assert!(result.is_err(), "a wrong userkey must not reach the echo server");
+    assert!(
+        result.is_err(),
+        "a wrong userkey must not reach the echo server"
+    );
     Ok(())
 }
 
@@ -238,8 +247,8 @@ async fn shoes_client_to_singbox_v6_server_reuse() -> TestResult {
                 SingBoxCapability::Snell,
                 &[] as &[(&str, &str)],
             )?;
-            let _shoes = start_shoes_server(&serde_yaml::to_string(&json!([
-                support::relay_config(
+            let _shoes =
+                start_shoes_server(&serde_yaml::to_string(&json!([support::relay_config(
                     entry,
                     server,
                     json!({
@@ -250,8 +259,7 @@ async fn shoes_client_to_singbox_v6_server_reuse() -> TestResult {
                         "password": PSK,
                         "reuse": true,
                     }),
-                )
-            ]))?)?;
+                )]))?)?;
             ports.wait_for_all_ports().await?;
 
             let echo = start_tcp_stream_echo_server("127.0.0.1", 0).await?;
@@ -306,9 +314,12 @@ async fn shoes_client_userkey_to_singbox_server() -> TestResult {
             if shoes_version == "v6" {
                 shoes_proto["mode"] = "default".into();
             }
-            let _shoes = start_shoes_server(&serde_yaml::to_string(&json!([
-                support::relay_config(entry, server, shoes_proto)
-            ]))?)?;
+            let _shoes =
+                start_shoes_server(&serde_yaml::to_string(&json!([support::relay_config(
+                    entry,
+                    server,
+                    shoes_proto
+                )]))?)?;
             ports.wait_for_all_ports().await?;
 
             let echo = start_tcp_stream_echo_server("127.0.0.1", 0).await?;

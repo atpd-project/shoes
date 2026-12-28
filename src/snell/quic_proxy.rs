@@ -3,14 +3,14 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{ready, Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use rand::Rng;
 use tokio::io::ReadBuf;
 
-use super::aead::{snell_kdf, Aead, NONCE_LEN, TAG_LEN};
+use super::aead::{Aead, NONCE_LEN, TAG_LEN, snell_kdf};
 use super::auth::SnellAuth;
 use super::v4::increment_nonce;
 use crate::address::{Address, NetLocation};
@@ -21,7 +21,7 @@ use crate::async_stream::{
 use crate::client_proxy_selector::ClientProxySelector;
 use crate::resolver::Resolver;
 use crate::routing::udp_relay::UdpRelay;
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{Semaphore, mpsc};
 
 const HEADER_VERSION: u8 = 4;
 const REQUEST_VERSION: u8 = 1;
@@ -433,10 +433,7 @@ impl AsyncWriteMessage for QuicUdpStream {
 }
 
 impl AsyncFlushMessage for QuicUdpStream {
-    fn poll_flush_message(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<std::io::Result<()>> {
+    fn poll_flush_message(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
         if let Some(pending) = &this.pending_write {
             let n = ready!(this.socket.poll_send(cx, pending))?;
@@ -467,10 +464,7 @@ impl AsyncPing for QuicUdpStream {
         false
     }
 
-    fn poll_write_ping(
-        self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
-    ) -> Poll<std::io::Result<bool>> {
+    fn poll_write_ping(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<bool>> {
         Poll::Ready(Ok(false))
     }
 }
@@ -759,11 +753,7 @@ struct Decoder {
 impl Decoder {
     /// Queues `job`; false when the queue is full. `lost` is reported if the
     /// job panics, so its source is not left pending.
-    fn submit(
-        &mut self,
-        job: impl FnOnce() -> Decoded + Send + 'static,
-        lost: Decoded,
-    ) -> bool {
+    fn submit(&mut self, job: impl FnOnce() -> Decoded + Send + 'static, lost: Decoded) -> bool {
         if self.queued >= AUTH_QUEUE_SIZE {
             return false;
         }
@@ -788,7 +778,10 @@ fn create_session(
     client_addr: SocketAddr,
     init: QuicInit,
 ) -> Option<QuicProxySession> {
-    log::info!("Snell QUIC proxy: new session from {client_addr} to {}", init.target);
+    log::info!(
+        "Snell QUIC proxy: new session from {client_addr} to {}",
+        init.target
+    );
     let relay = UdpRelay::with_queue_size(
         proxy_selector.clone(),
         resolver.clone(),
@@ -871,7 +864,15 @@ pub async fn run_snell_quic_proxy_listener(
     proxy_selector: Arc<ClientProxySelector>,
     resolver: Arc<dyn Resolver>,
 ) -> std::io::Result<()> {
-    run_listener(socket, psk, auth, proxy_selector, resolver, SESSION_IDLE_TIMEOUT).await
+    run_listener(
+        socket,
+        psk,
+        auth,
+        proxy_selector,
+        resolver,
+        SESSION_IDLE_TIMEOUT,
+    )
+    .await
 }
 
 async fn run_listener(
@@ -1103,7 +1104,7 @@ mod tests {
     async fn listener(auth: SnellAuth, idle_timeout: Duration) -> SocketAddr {
         let resolver: Arc<dyn Resolver> = Arc::new(crate::resolver::NativeResolver::new());
         let selector = Arc::new(
-            crate::tcp::tcp_client_handler_factory::create_test_selector(
+            crate::tcp_factory::tcp_client_handler_factory::create_test_selector(
                 vec![crate::config::ResolvedRuleConfig::default()],
                 resolver.clone(),
             )
@@ -1134,7 +1135,10 @@ mod tests {
     /// The next datagram within `wait`, if any.
     async fn recv(client: &tokio::net::UdpSocket, wait: Duration) -> Option<Vec<u8>> {
         let mut buf = [0u8; 4096];
-        let n = tokio::time::timeout(wait, client.recv(&mut buf)).await.ok()?.ok()?;
+        let n = tokio::time::timeout(wait, client.recv(&mut buf))
+            .await
+            .ok()?
+            .ok()?;
         Some(buf[..n].to_vec())
     }
 
@@ -1146,7 +1150,10 @@ mod tests {
         let echo = echo_server(b"").await;
         let proxy = listener(SnellAuth::new(&[], None, None), SESSION_IDLE_TIMEOUT).await;
         let client = client().await;
-        client.send_to(&init(SHARED, b"", echo, b"\xc0first"), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", echo, b"\xc0first"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"\xc0first");
         client.send_to(b"\x40follow-up", proxy).await.unwrap();
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"\x40follow-up");
@@ -1157,10 +1164,14 @@ mod tests {
         let echo = echo_server(b"").await;
         let proxy = listener(users("userkey", &["alice-key"]), SESSION_IDLE_TIMEOUT).await;
         let good = client().await;
-        good.send_to(&init(SHARED, b"alice-key", echo, b"\xc0ok"), proxy).await.unwrap();
+        good.send_to(&init(SHARED, b"alice-key", echo, b"\xc0ok"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&good, REPLY).await.unwrap(), b"\xc0ok");
         let bad = client().await;
-        bad.send_to(&init(SHARED, b"mallory", echo, b"\xc0no"), proxy).await.unwrap();
+        bad.send_to(&init(SHARED, b"mallory", echo, b"\xc0no"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&bad, SILENCE).await, None);
         bad.send_to(b"\x40no-session", proxy).await.unwrap();
         assert_eq!(recv(&bad, SILENCE).await, None);
@@ -1173,14 +1184,27 @@ mod tests {
         let proxy = listener(users("psk", &secrets), SESSION_IDLE_TIMEOUT).await;
         for secret in secrets {
             let client = client().await;
-            client.send_to(&init(secret.as_bytes(), b"", echo, b"\xc0hi"), proxy).await.unwrap();
+            client
+                .send_to(&init(secret.as_bytes(), b"", echo, b"\xc0hi"), proxy)
+                .await
+                .unwrap();
             assert_eq!(recv(&client, REPLY).await.unwrap(), b"\xc0hi", "{secret}");
             // A duplicate init is decoded with this user's PSK, not a shared one.
-            client.send_to(&init(secret.as_bytes(), b"", echo, b"\xc0again"), proxy).await.unwrap();
-            assert_eq!(recv(&client, REPLY).await.unwrap(), b"\xc0again", "{secret}");
+            client
+                .send_to(&init(secret.as_bytes(), b"", echo, b"\xc0again"), proxy)
+                .await
+                .unwrap();
+            assert_eq!(
+                recv(&client, REPLY).await.unwrap(),
+                b"\xc0again",
+                "{secret}"
+            );
         }
         let stranger = client().await;
-        stranger.send_to(&init(b"nobody-psk-01", b"", echo, b"\xc0x"), proxy).await.unwrap();
+        stranger
+            .send_to(&init(b"nobody-psk-01", b"", echo, b"\xc0x"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&stranger, SILENCE).await, None);
     }
 
@@ -1190,9 +1214,15 @@ mod tests {
         let second = echo_server(b"second:").await;
         let proxy = listener(SnellAuth::new(&[], None, None), SESSION_IDLE_TIMEOUT).await;
         let client = client().await;
-        client.send_to(&init(SHARED, b"", first, b"\xc0a"), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", first, b"\xc0a"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"first:\xc0a");
-        client.send_to(&init(SHARED, b"", second, b"\xc0b"), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", second, b"\xc0b"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"first:\xc0b");
     }
 
@@ -1201,9 +1231,15 @@ mod tests {
         let echo = echo_server(b"").await;
         let proxy = listener(SnellAuth::new(&[], None, None), SESSION_IDLE_TIMEOUT).await;
         let client = client().await;
-        client.send_to(&init(SHARED, b"", echo, b"\xc0open"), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", echo, b"\xc0open"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"\xc0open");
-        client.send_to(&init(SHARED, b"", echo, b"\xc0dup"), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", echo, b"\xc0dup"), proxy)
+            .await
+            .unwrap();
         client.send_to(b"\x40raw", proxy).await.unwrap();
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"\xc0dup");
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"\x40raw");
@@ -1214,7 +1250,10 @@ mod tests {
         let echo = echo_server(b"").await;
         let proxy = listener(SnellAuth::new(&[], None, None), SESSION_IDLE_TIMEOUT).await;
         let client = client().await;
-        client.send_to(&init(SHARED, b"", echo, b""), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", echo, b""), proxy)
+            .await
+            .unwrap();
         client.send_to(b"\x40after-empty", proxy).await.unwrap();
         assert_eq!(recv(&client, SILENCE).await, None);
     }
@@ -1227,7 +1266,10 @@ mod tests {
         let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
         let proxy = listener(users("psk", &secrets), SESSION_IDLE_TIMEOUT).await;
         let client = client().await;
-        client.send_to(&init(b"user-psk-0007", b"", echo, b"\xc00"), proxy).await.unwrap();
+        client
+            .send_to(&init(b"user-psk-0007", b"", echo, b"\xc00"), proxy)
+            .await
+            .unwrap();
         // Two held packets: with the init payload they fit UdpRelay's queue of 4.
         for packet in [b"\x401", b"\x402"] {
             client.send_to(packet, proxy).await.unwrap();
@@ -1244,7 +1286,10 @@ mod tests {
         let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
         let proxy = listener(users("psk", &secrets), SESSION_IDLE_TIMEOUT).await;
         let client = client().await;
-        client.send_to(&init(b"user-psk-0007", b"", echo, b"\xc0init"), proxy).await.unwrap();
+        client
+            .send_to(&init(b"user-psk-0007", b"", echo, b"\xc0init"), proxy)
+            .await
+            .unwrap();
         for i in 0..20u8 {
             client.send_to(&[0x40, i], proxy).await.unwrap();
         }
@@ -1264,7 +1309,10 @@ mod tests {
         let idle = Duration::from_millis(300);
         let proxy = listener(SnellAuth::new(&[], None, None), idle).await;
         let client = client().await;
-        client.send_to(&init(SHARED, b"", echo, b"\xc0open"), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", echo, b"\xc0open"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&client, REPLY).await.unwrap(), b"\xc0open");
         tokio::time::sleep(Duration::from_millis(450)).await;
         client.send_to(b"\x40late", proxy).await.unwrap();
@@ -1277,13 +1325,19 @@ mod tests {
         let idle = Duration::from_millis(300);
         let proxy = listener(SnellAuth::new(&[], None, None), idle).await;
         let client = client().await;
-        client.send_to(&init(SHARED, b"", chatty, b"\xc0open"), proxy).await.unwrap();
+        client
+            .send_to(&init(SHARED, b"", chatty, b"\xc0open"), proxy)
+            .await
+            .unwrap();
         // Replies keep arriving every 100 ms, but the client stays quiet.
         tokio::time::sleep(Duration::from_millis(450)).await;
         client.send_to(b"\x40fresh", proxy).await.unwrap();
         let deadline = tokio::time::Instant::now() + SILENCE;
-        while let Some(reply) =
-            recv(&client, deadline.saturating_duration_since(tokio::time::Instant::now())).await
+        while let Some(reply) = recv(
+            &client,
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
+        )
+        .await
         {
             assert_ne!(reply, b"\x40fresh", "the session outlived its idle timeout");
         }
@@ -1296,7 +1350,9 @@ mod tests {
         let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
         let proxy = listener(users("psk", &secrets), SESSION_IDLE_TIMEOUT).await;
         let live = client().await;
-        live.send_to(&init(b"user-psk-0000", b"", echo, b"\xc0open"), proxy).await.unwrap();
+        live.send_to(&init(b"user-psk-0000", b"", echo, b"\xc0open"), proxy)
+            .await
+            .unwrap();
         assert_eq!(recv(&live, REPLY).await.unwrap(), b"\xc0open");
         // Each garbage init costs 16 failed KDF tries. Blocking sockets queue
         // the whole flood before the listener gets to run.
@@ -1309,7 +1365,11 @@ mod tests {
         let started = std::time::Instant::now();
         live.send_to(b"\x40still-here", proxy).await.unwrap();
         assert_eq!(recv(&live, REPLY).await.unwrap(), b"\x40still-here");
-        assert!(started.elapsed() < Duration::from_millis(300), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_millis(300),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[tokio::test]
@@ -1329,36 +1389,28 @@ mod tests {
 
         // Send Initial packet (starts with 0xc0, version != 0)
         let init_pkt = b"\xc0\x00\x00\x00\x01\x00payload";
-        futures::future::poll_fn(|cx| {
-            Pin::new(&mut stream).poll_write_message(cx, init_pkt)
-        })
-        .await
-        .unwrap();
+        futures::future::poll_fn(|cx| Pin::new(&mut stream).poll_write_message(cx, init_pkt))
+            .await
+            .unwrap();
 
         let mut buf = [0u8; 100];
         let mut read_buf = ReadBuf::new(&mut buf);
-        futures::future::poll_fn(|cx| {
-            Pin::new(&mut stream).poll_read_message(cx, &mut read_buf)
-        })
-        .await
-        .unwrap();
+        futures::future::poll_fn(|cx| Pin::new(&mut stream).poll_read_message(cx, &mut read_buf))
+            .await
+            .unwrap();
         assert_eq!(read_buf.filled(), b"echo:\xc0\x00\x00\x00\x01\x00payload");
 
         // Send short header packet (starts with 0x40): should go raw
         let raw_pkt = b"\x40subsequent-data";
-        futures::future::poll_fn(|cx| {
-            Pin::new(&mut stream).poll_write_message(cx, raw_pkt)
-        })
-        .await
-        .unwrap();
+        futures::future::poll_fn(|cx| Pin::new(&mut stream).poll_write_message(cx, raw_pkt))
+            .await
+            .unwrap();
 
         let mut buf2 = [0u8; 100];
         let mut read_buf2 = ReadBuf::new(&mut buf2);
-        futures::future::poll_fn(|cx| {
-            Pin::new(&mut stream).poll_read_message(cx, &mut read_buf2)
-        })
-        .await
-        .unwrap();
+        futures::future::poll_fn(|cx| Pin::new(&mut stream).poll_read_message(cx, &mut read_buf2))
+            .await
+            .unwrap();
         assert_eq!(read_buf2.filled(), b"echo:\x40subsequent-data");
     }
 
@@ -1442,9 +1494,6 @@ mod tests {
         .await
         .unwrap();
         assert!(fallback_called.load(std::sync::atomic::Ordering::SeqCst));
-        assert_eq!(
-            written.lock().as_slice(),
-            &[b"\x00dns-request".to_vec()]
-        );
+        assert_eq!(written.lock().as_slice(), &[b"\x00dns-request".to_vec()]);
     }
 }

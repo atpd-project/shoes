@@ -1106,6 +1106,7 @@ fn path_permissions_validate_paths_and_principals() {
 fn path_permissions_require_unix() {
     let config = "path: a.sock\nprotocol: {type: socks}\npath_permissions: {mode: '0600'}";
     assert!(serde_yaml::from_str::<ServerConfig>(config).is_err());
+}
 
 #[test]
 fn masque_config_deserialization_defaults_and_validation() {
@@ -1237,7 +1238,7 @@ fn masque_config_deserialization_defaults_and_validation() {
                 "tls_targets": {
                     "masque.example": target
                 },
-                "default_target": {
+                "default_tls_target": {
                     "cert": cert_pem,
                     "key": key_pem,
                     "client_ca_certs": ca_pem,
@@ -1327,7 +1328,7 @@ fn masque_config_deserialization_defaults_and_validation() {
         "address": "0.0.0.0:443",
         "protocol": {
             "type": "tls",
-            "default_target": {
+            "default_tls_target": {
                 "cert": cert_pem,
                 "key": key_pem,
                 "protocol": {"type": "masque"}
@@ -1440,7 +1441,7 @@ fn masque_config_deserialization_defaults_and_validation() {
             "address": "0.0.0.0:443",
             "protocol": {
                 "type": "tls",
-                "default_target": {
+                "default_tls_target": {
                     "cert": cert_pem,
                     "key": key_pem,
                     "alpn_protocols": ["h3"],
@@ -1452,7 +1453,7 @@ fn masque_config_deserialization_defaults_and_validation() {
             "address": "0.0.0.0:443",
             "protocol": {
                 "type": "tls",
-                "default_target": {
+                "default_tls_target": {
                     "cert": cert_pem,
                     "key": key_pem,
                     "alpn_protocols": ["h2", "acme-tls/1"],
@@ -1465,7 +1466,7 @@ fn masque_config_deserialization_defaults_and_validation() {
             "address": "0.0.0.0:443",
             "protocol": {
                 "type": "tls",
-                "default_target": {
+                "default_tls_target": {
                     "cert": cert_pem,
                     "key": key_pem,
                     "alpn_protocols": [],
